@@ -132,9 +132,14 @@ namespace UiaAdapter.TemplateSyntax {
                     return $"[{_blockedMessage}]";
                 if (Value != null)
                     return $"{VariantDebuggerDisplay.FormatValue(Value)} [{VariantDebuggerDisplay.GetTypeName(Value)}]";
-                if (this is ComProxies) {
+                if (this is ComProxies collection) {
                     int c = 0;
-                    try { c = ((ComProxies)this).Count; }
+                    try {
+                        if (!IsLate && collection.TryGetGeneratedCount(out int generatedCount))
+                            c = generatedCount;
+                        else
+                            c = collection.Count;
+                    }
                     catch { }
                     return $"Count = {CollectionDebuggerDisplay.FormatCount(c)}{ComInvoker.InvocationContext.LastPathLabel}";
                 }
@@ -604,7 +609,7 @@ namespace UiaAdapter.TemplateSyntax {
             }
 
             if (fetchedCount == 0) {
-                int count = Count;
+                int count = (!ForceLateInvoke && TryGetGeneratedCount(out int generatedCount)) ? generatedCount : Count;
                 for (int i = 1; i <= count; i++) {
                     TItem item = this[i];
                     if (item != null)
@@ -636,13 +641,29 @@ namespace UiaAdapter.TemplateSyntax {
             return global::System.Convert.ToString(value, global::System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
         }
 
-        internal static string GetTypeName(object value) => GetTypeName(value?.GetType());
+        internal static string GetTypeName(object value) => value switch {
+            null => "null",
+            string => "string",
+            int => "int",
+            bool => "bool",
+            double => "double",
+            long => "long",
+            decimal => "decimal",
+            byte => "byte",
+            char => "char",
+            float => "float",
+            short => "short",
+            uint => "uint",
+            ulong => "ulong",
+            ushort => "ushort",
+            sbyte => "sbyte",
+            DateTime => "DateTime",
+            _ => GetTypeName(value.GetType()) // tu trafią np. tablice i własne klasy
+        };
 
         private static string GetTypeName(global::System.Type type) {
             if (type == null)
                 return "null";
-            if (type.IsArray)
-                return $"{GetTypeName(type.GetElementType())}[]";
             if (type == typeof(string))
                 return "string";
             if (type == typeof(bool))
@@ -673,6 +694,8 @@ namespace UiaAdapter.TemplateSyntax {
                 return "char";
             if (type == typeof(DateTime))
                 return "DateTime";
+            if (type.IsArray)
+                return $"{GetTypeName(type.GetElementType())}[]";
             return type.FullName ?? type.Name;
         }
     }
@@ -773,7 +796,8 @@ namespace UiaAdapter.TemplateSyntax {
                     count = global::System.Convert.ToInt32(rawCount, global::System.Globalization.CultureInfo.InvariantCulture);
                 }
                 else {
-                    count = collection.Count;
+                    if (!collection.TryGetGeneratedCount(out count))
+                        count = collection.Count;
                 }
 
                 return count <= 0;
@@ -868,39 +892,26 @@ namespace UiaAdapter.TemplateSyntax {
             }
         }
 
-        internal static string GetDebuggerTypeName(object value) {
-            if (value == null)
-                return "object";
-            if (value is string)
-                return "string";
-            if (value is bool)
-                return "bool";
-            if (value is byte)
-                return "byte";
-            if (value is sbyte)
-                return "sbyte";
-            if (value is short)
-                return "short";
-            if (value is ushort)
-                return "ushort";
-            if (value is int)
-                return "int";
-            if (value is uint)
-                return "uint";
-            if (value is long)
-                return "long";
-            if (value is ulong)
-                return "ulong";
-            if (value is float)
-                return "float";
-            if (value is double)
-                return "double";
-            if (value is decimal)
-                return "decimal";
-            if (value is char)
-                return "char";
-            return value.GetType().FullName ?? value.GetType().Name;
-        }
+        internal static string GetDebuggerTypeName<T>(T value) => value switch {
+            null => "object",
+            string => "string",
+            int => "int",
+            bool => "bool",
+            double => "double",
+            long => "long",
+            decimal => "decimal",
+            byte => "byte",
+            char => "char",
+            float => "float",
+            short => "short",
+            uint => "uint",
+            ulong => "ulong",
+            ushort => "ushort",
+            sbyte => "sbyte",
+            _ => GetFallbackName(default(T) is not null ? typeof(T) : value.GetType())
+        };
+
+        private static string GetFallbackName(Type type) => type.FullName ?? type.Name;
     }
 
     [DebuggerTypeProxy(typeof(DynamicComTreeDebugView))]
@@ -929,7 +940,7 @@ namespace UiaAdapter.TemplateSyntax {
                     return Array.Empty<object>();
 
                 if (ComProxyDebugView.IsEmptyCollection(target, forceLateInvoke: true, out int count))
-                    return new object[] {new ComScalarPropertyNode("Count", CollectionDebuggerDisplay.FormatCount(count), "int")};
+                    return new object[] { new ComScalarPropertyNode("Count", CollectionDebuggerDisplay.FormatCount(count), "int") };
 
                 try {
                     string[] names = target.GetDebuggerMemberNames();
@@ -1058,6 +1069,34 @@ namespace UiaAdapter.TemplateSyntax {
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]
         public virtual int Count => GetValue<int>(nameof(Count), -1);
 
+        internal bool TryGetGeneratedCount(out int count) {
+            count = 0;
+            if (_missing || ComPointer == IntPtr.Zero)
+                return false;
+
+            ComGeneratedMember[] members = GetDebuggerProperties();
+            for (int index = 0; index < members.Length; index++) {
+                ComGeneratedMember member = members[index];
+                if (!member.Name.Equals(nameof(Count), global::System.StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (member.IsBlocked)
+                    return false;
+
+                object rawCount = ReadDebuggerProperty(member.Index);
+                if (rawCount is ComProxy rawProxy)
+                    rawCount = rawProxy.Value;
+                if (rawCount == null)
+                    return false;
+
+                count = rawCount is int intCount
+                    ? intCount
+                    : global::System.Convert.ToInt32(rawCount, global::System.Globalization.CultureInfo.InvariantCulture);
+                return true;
+            }
+
+            return false;
+        }
+
         internal virtual object WrapCollectionItem(object rawItem) {
             if (rawItem == null)
                 return Missing();
@@ -1096,7 +1135,7 @@ namespace UiaAdapter.TemplateSyntax {
             }
 
             if (fetchedCount == 0) {
-                int count = Count;
+                int count = (!ForceLateInvoke && TryGetGeneratedCount(out int generatedCount)) ? generatedCount : Count;
                 for (int i = 1; i <= count; i++) {
                     ComProxy item = this[i];
                     if (item != null)
@@ -1390,11 +1429,15 @@ namespace UiaAdapter.TemplateSyntax {
 
             var cursor = new ComCollectionEnumCursor(collection, forceLateInvoke);
             try {
-                int rawCount = forceLateInvoke
-                    ? global::System.Convert.ToInt32(
+                int rawCount;
+                if (forceLateInvoke) {
+                    rawCount = global::System.Convert.ToInt32(
                         ComInvoker.GetDynamicValue(collection, "Count", collection.ComBehavior.InvocationMode, forceLateInvoke: true, knownDispId: -1, typeKey: string.Empty),
-                        global::System.Globalization.CultureInfo.InvariantCulture)
-                    : collection.Count;
+                        global::System.Globalization.CultureInfo.InvariantCulture);
+                }
+                else if (!collection.TryGetGeneratedCount(out rawCount)) {
+                    rawCount = collection.Count;
+                }
 
                 if (rawCount <= 0)
                     return Array.Empty<object>();

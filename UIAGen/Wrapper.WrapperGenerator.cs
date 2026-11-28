@@ -153,7 +153,8 @@ public class {{safeTypeName}}{{inheritance}} {
         emittedMemberNames.Add("ReadDebuggerProperty");
 
         if (collectionType is not CollectionType.none and not CollectionType.raw) {
-            emittedMemberNames.Add("Count");
+            if (collectionType == CollectionType.rawAdobe)
+                emittedMemberNames.Add("Count");
             emittedMemberNames.Add("Item");
             emittedMemberNames.Add("_Default");
             emittedMemberNames.Add("_NewEnum");
@@ -287,7 +288,6 @@ public class {{safeTypeName}}{{inheritance}} {
             emittedMemberNames.Add(prop.Name);
 
             string propIdentifier = SafeMemberName(prop.Name, baseName);
-            string newMod = GetPropertyNewModifier(propIdentifier, prop.Name, collectionType, adobeObjectsSignatures);
             string sanitizedPropName = Sanitize(prop.Name);
             string propComName = GetCanonicalTypeName(prop.Name);
 
@@ -296,6 +296,11 @@ public class {{safeTypeName}}{{inheritance}} {
                 wrapType = "object";
 
             string cleanWrapType = wrapType.TrimEnd('?');
+            bool isCollectionCount = collectionType is not CollectionType.none and not CollectionType.raw &&
+                propIdentifier.Equals("Count", StringComparison.Ordinal);
+            string newMod = isCollectionCount
+                ? (prop.HasGet && !prop.HasSet && cleanWrapType == "int" ? "override " : "new ")
+                : GetPropertyNewModifier(propIdentifier, prop.Name, collectionType, adobeObjectsSignatures);
             string cleanWrapNoGlobal = cleanWrapType.StartsWith("global::", StringComparison.Ordinal)
                 ? cleanWrapType[8..]
                 : cleanWrapType;
@@ -405,6 +410,9 @@ public class {{safeTypeName}}{{inheritance}} {
             {{directGetterDeclaration}}
             """);
         }
+
+        if (collectionType is not CollectionType.none and not CollectionType.raw)
+            emittedMemberNames.Add("Count");
 
         foreach (var fn in funcs) {
             if (emittedMemberNames.Contains(fn.Name))
