@@ -176,12 +176,16 @@ namespace UiaAdapter.TemplateSyntax {
             // __UIA_SAFE_DEBUGGER_METHODS__
         };
 
+        private static uint GetBehaviorLcid(object target) =>
+            (target as ComStub)?.ComBehavior?.Lcid ?? ComBehavior.LcidUSA;
+
         public static bool SelectInvocationDispId(IntPtr dispatch, object target, string name, InvokeMode mode, int knownDispId,
             bool forceLateInvoke, string typeKey, out int dispId, out uint lcid) {
+            uint behaviorLcid = GetBehaviorLcid(target);
             bool bypassCache = forceLateInvoke || (target is IComBindingState bindingState && (bindingState.IsPoly || bindingState.ForceLateInvoke));
             if (!bypassCache && knownDispId != -1 && mode == InvokeMode.Early) {
                 dispId = knownDispId;
-                lcid = 0;
+                lcid = behaviorLcid;
                 _lastInvocationPath = ComInvocationPath.Early;
                 return true;
             }
@@ -189,6 +193,7 @@ namespace UiaAdapter.TemplateSyntax {
             _lastInvocationPath = ComInvocationPath.Late;
             if (!TryResolveDispId(dispatch, name, bypassCache, typeKey, out dispId, out lcid))
                 throw new COMException($"Member '{name}' was not found on the COM object ({typeKey}).", unchecked((int)0x80020003));
+            lcid = behaviorLcid;
             return false;
         }
 
@@ -205,6 +210,22 @@ namespace UiaAdapter.TemplateSyntax {
             }
 
             throw new InvalidOperationException("The target object does not expose a native IDispatch pointer.");
+        }
+
+        internal static ComOwnedPointer CreateInstance(Guid clsid) {
+            IntPtr pUnk = IntPtr.Zero;
+            Guid iidIDispatch = ComStubOps.IID_IDispatch;
+
+            // 5 = CLSCTX_INPROC_SERVER (1) | CLSCTX_LOCAL_SERVER (4)
+            int hr = ComStubOps.CoCreateInstance(&clsid, IntPtr.Zero, 5, &iidIDispatch, &pUnk);
+            if (hr < 0) {
+                global::System.Runtime.InteropServices.Marshal.ThrowExceptionForHR(hr);
+            }
+            if (pUnk == IntPtr.Zero) {
+                throw new global::System.InvalidOperationException($"CoCreateInstance returned a null pointer for CLSID '{clsid:B}'.");
+            }
+
+            return new ComOwnedPointer(pUnk);
         }
 
         public static global::UiaAdapter.ComRuntime.ComPointerLease CreateFromProgID(string progId) {
@@ -235,102 +256,143 @@ namespace UiaAdapter.TemplateSyntax {
                 if (!ComStubOps.TryGetVTableFunction(pDispatch, 4, out IntPtr getTypeInfoFunction))
                     return Array.Empty<string>();
                 var getTypeInfo = (delegate* unmanaged[Stdcall]<IntPtr, uint, uint, IntPtr*, int>)getTypeInfoFunction;
-                IntPtr pTypeInfo = IntPtr.Zero;
-                if (getTypeInfo(pDispatch, 0, 0, &pTypeInfo) != 0 || pTypeInfo == IntPtr.Zero)
+                IntPtr pRootTypeInfo = IntPtr.Zero;
+                if (getTypeInfo(pDispatch, 0, 0, &pRootTypeInfo) != 0 || pRootTypeInfo == IntPtr.Zero)
                     return Array.Empty<string>();
 
                 var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var visitedGuids = new HashSet<Guid>();
+                var typeInfoQueue = new Queue<IntPtr>();
+                typeInfoQueue.Enqueue(pRootTypeInfo);
+
                 try {
-                    if (!ComStubOps.TryGetVTableFunction(pTypeInfo, 3, out IntPtr getTypeAttrFunction) ||
-                        !ComStubOps.TryGetVTableFunction(pTypeInfo, 5, out IntPtr getFuncDescFunction) ||
-                        !ComStubOps.TryGetVTableFunction(pTypeInfo, 12, out IntPtr getDocumentationFunction) ||
-                        !ComStubOps.TryGetVTableFunction(pTypeInfo, 19, out IntPtr releaseTypeAttrFunction) ||
-                        !ComStubOps.TryGetVTableFunction(pTypeInfo, 20, out IntPtr releaseFuncDescFunction)) {
-                        return Array.Empty<string>();
-                    }
-
-                    var getTypeAttr = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr*, int>)getTypeAttrFunction;
-                    var getFuncDesc = (delegate* unmanaged[Stdcall]<IntPtr, int, IntPtr*, int>)getFuncDescFunction;
-                    var getDocumentation = (delegate* unmanaged[Stdcall]<IntPtr, int, IntPtr*, IntPtr*, uint*, IntPtr*, int>)getDocumentationFunction;
-                    var releaseTypeAttr = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr, void>)releaseTypeAttrFunction;
-                    var releaseFuncDesc = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr, void>)releaseFuncDescFunction;
-
-                    IntPtr pTypeAttr = IntPtr.Zero;
-                    if (getTypeAttr(pTypeInfo, &pTypeAttr) == 0 && pTypeAttr != IntPtr.Zero) {
+                    while (typeInfoQueue.Count > 0) {
+                        IntPtr pTypeInfo = typeInfoQueue.Dequeue();
                         try {
-                            int cFuncsOffset = IntPtr.Size == 8 ? 48 : 44;
-                            ushort cFuncs = *(ushort*)((byte*)pTypeAttr + cFuncsOffset);
+                            if (!ComStubOps.TryGetVTableFunction(pTypeInfo, 3, out IntPtr getTypeAttrFunction) ||
+                                !ComStubOps.TryGetVTableFunction(pTypeInfo, 5, out IntPtr getFuncDescFunction) ||
+                                !ComStubOps.TryGetVTableFunction(pTypeInfo, 12, out IntPtr getDocumentationFunction) ||
+                                !ComStubOps.TryGetVTableFunction(pTypeInfo, 19, out IntPtr releaseTypeAttrFunction) ||
+                                !ComStubOps.TryGetVTableFunction(pTypeInfo, 20, out IntPtr releaseFuncDescFunction)) {
+                                continue;
+                            }
 
-                            for (int i = 0; i < cFuncs; i++) {
-                                IntPtr pFuncDesc = IntPtr.Zero;
-                                if (getFuncDesc(pTypeInfo, i, &pFuncDesc) == 0 && pFuncDesc != IntPtr.Zero) {
-                                    try {
-                                        int memid = *(int*)pFuncDesc;
-                                        bool requiresSafeMethodName = false;
-                                        if (parameterlessOnly) {
-                                            int parameterDescriptorsOffset = IntPtr.Size == 8 ? 16 : 8;
-                                            int invkindOffset = IntPtr.Size == 8 ? 28 : 16;
-                                            int cParamsOffset = IntPtr.Size == 8 ? 36 : 24;
-                                            int cParamsOptOffset = IntPtr.Size == 8 ? 38 : 26;
-                                            var invokeKind = (INVOKEKIND)(*(int*)((byte*)pFuncDesc + invkindOffset));
-                                            short parameterCount = *(short*)((byte*)pFuncDesc + cParamsOffset);
-                                            short optionalParameterCount = *(short*)((byte*)pFuncDesc + cParamsOptOffset);
-                                            bool allParametersOptional = parameterCount == 0;
-                                            if (parameterCount > 0) {
-                                                IntPtr parameterDescriptors = *(IntPtr*)((byte*)pFuncDesc + parameterDescriptorsOffset);
-                                                if (parameterDescriptors != IntPtr.Zero) {
-                                                    int elementDescriptorSize = IntPtr.Size == 8 ? 32 : 16;
-                                                    int parameterFlagsOffset = IntPtr.Size == 8 ? 24 : 12;
-                                                    allParametersOptional = true;
-                                                    for (int parameterIndex = 0; parameterIndex < parameterCount; parameterIndex++) {
-                                                        ushort parameterFlags = *(ushort*)((byte*)parameterDescriptors
-                                                            + parameterIndex * elementDescriptorSize
-                                                            + parameterFlagsOffset);
-                                                        bool isTrailingOptionalParameter = optionalParameterCount > 0
-                                                            && parameterIndex >= parameterCount - optionalParameterCount;
-                                                        const ushort OptionalOrDefaultFlags = 0x10 | 0x20;
-                                                        if (!isTrailingOptionalParameter && (parameterFlags & OptionalOrDefaultFlags) == 0) {
-                                                            allParametersOptional = false;
-                                                            break;
+                            var getTypeAttr = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr*, int>)getTypeAttrFunction;
+                            var getFuncDesc = (delegate* unmanaged[Stdcall]<IntPtr, int, IntPtr*, int>)getFuncDescFunction;
+                            var getDocumentation = (delegate* unmanaged[Stdcall]<IntPtr, int, IntPtr*, IntPtr*, uint*, IntPtr*, int>)getDocumentationFunction;
+                            var releaseTypeAttr = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr, void>)releaseTypeAttrFunction;
+                            var releaseFuncDesc = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr, void>)releaseFuncDescFunction;
+
+                            IntPtr pTypeAttr = IntPtr.Zero;
+                            if (getTypeAttr(pTypeInfo, &pTypeAttr) == 0 && pTypeAttr != IntPtr.Zero) {
+                                try {
+                                    Guid typeGuid = *(Guid*)pTypeAttr;
+                                    if (typeGuid == ComStubOps.IID_IUnknown || typeGuid == ComStubOps.IID_IDispatch)
+                                        continue;
+                                    if (typeGuid != Guid.Empty && !visitedGuids.Add(typeGuid))
+                                        continue;
+
+                                    int cFuncsOffset = IntPtr.Size == 8 ? 48 : 44;
+                                    int cImplTypesOffset = IntPtr.Size == 8 ? 52 : 48;
+                                    ushort cFuncs = *(ushort*)((byte*)pTypeAttr + cFuncsOffset);
+                                    ushort cImplTypes = *(ushort*)((byte*)pTypeAttr + cImplTypesOffset);
+
+                                    for (int i = 0; i < cFuncs; i++) {
+                                        IntPtr pFuncDesc = IntPtr.Zero;
+                                        if (getFuncDesc(pTypeInfo, i, &pFuncDesc) == 0 && pFuncDesc != IntPtr.Zero) {
+                                            try {
+                                                int memid = *(int*)pFuncDesc;
+                                                bool requiresSafeMethodName = false;
+                                                if (parameterlessOnly) {
+                                                    int parameterDescriptorsOffset = IntPtr.Size == 8 ? 16 : 8;
+                                                    int invkindOffset = IntPtr.Size == 8 ? 28 : 16;
+                                                    int cParamsOffset = IntPtr.Size == 8 ? 36 : 24;
+                                                    int cParamsOptOffset = IntPtr.Size == 8 ? 38 : 26;
+                                                    var invokeKind = (INVOKEKIND)(*(int*)((byte*)pFuncDesc + invkindOffset));
+                                                    short parameterCount = *(short*)((byte*)pFuncDesc + cParamsOffset);
+                                                    short optionalParameterCount = *(short*)((byte*)pFuncDesc + cParamsOptOffset);
+                                                    bool allParametersOptional = parameterCount == 0;
+                                                    if (parameterCount > 0) {
+                                                        IntPtr parameterDescriptors = *(IntPtr*)((byte*)pFuncDesc + parameterDescriptorsOffset);
+                                                        if (parameterDescriptors != IntPtr.Zero) {
+                                                            int elementDescriptorSize = IntPtr.Size == 8 ? 32 : 16;
+                                                            int parameterFlagsOffset = IntPtr.Size == 8 ? 24 : 12;
+                                                            allParametersOptional = true;
+                                                            for (int parameterIndex = 0; parameterIndex < parameterCount; parameterIndex++) {
+                                                                ushort parameterFlags = *(ushort*)((byte*)parameterDescriptors
+                                                                    + parameterIndex * elementDescriptorSize
+                                                                    + parameterFlagsOffset);
+                                                                const ushort IgnoredParamFlags = 0x04 | 0x08; // PARAMFLAG_FLCID | PARAMFLAG_FRETVAL
+                                                                if ((parameterFlags & IgnoredParamFlags) != 0)
+                                                                    continue;
+                                                                bool isTrailingOptionalParameter = optionalParameterCount > 0
+                                                                    && parameterIndex >= parameterCount - optionalParameterCount;
+                                                                const ushort OptionalOrDefaultFlags = 0x10 | 0x20;
+                                                                if (!isTrailingOptionalParameter && (parameterFlags & OptionalOrDefaultFlags) == 0) {
+                                                                    allParametersOptional = false;
+                                                                    break;
+                                                                }
+                                                            }
                                                         }
+                                                    }
+                                                    bool canEvaluateWithoutArguments = allParametersOptional &&
+                                                        (invokeKind == INVOKEKIND.INVOKE_PROPERTYGET || invokeKind == INVOKEKIND.INVOKE_FUNC);
+                                                    if (!canEvaluateWithoutArguments || memid == -4)
+                                                        continue;
+                                                    requiresSafeMethodName = invokeKind == INVOKEKIND.INVOKE_FUNC;
+                                                }
+                                                IntPtr bstrName = IntPtr.Zero;
+                                                if (getDocumentation(pTypeInfo, memid, &bstrName, null, null, null) == 0 && bstrName != IntPtr.Zero) {
+                                                    try {
+                                                        string name = ComStubOps.BstrToString(bstrName) ?? string.Empty;
+                                                        if (!string.IsNullOrEmpty(name) &&
+                                                            !_comInfrastructureMembers.Contains(name) &&
+                                                            (!requiresSafeMethodName ||
+                                                                (comObj is ComProxies && _safeDebuggerMethods.Contains(name)))) {
+                                                            names.Add(name);
+                                                        }
+                                                    }
+                                                    finally {
+                                                        ComStubOps.SysFreeString(bstrName);
                                                     }
                                                 }
                                             }
-                                            bool canEvaluateWithoutArguments = allParametersOptional &&
-                                                (invokeKind == INVOKEKIND.INVOKE_PROPERTYGET || invokeKind == INVOKEKIND.INVOKE_FUNC);
-                                            if (!canEvaluateWithoutArguments || memid == -4)
-                                                continue;
-                                            requiresSafeMethodName = invokeKind == INVOKEKIND.INVOKE_FUNC;
-                                        }
-                                        IntPtr bstrName = IntPtr.Zero;
-                                        if (getDocumentation(pTypeInfo, memid, &bstrName, null, null, null) == 0 && bstrName != IntPtr.Zero) {
-                                            try {
-                                                string name = ComStubOps.BstrToString(bstrName) ?? string.Empty;
-                                                if (!string.IsNullOrEmpty(name) &&
-                                                    !_comInfrastructureMembers.Contains(name) &&
-                                                    (!requiresSafeMethodName ||
-                                                        (comObj is ComProxies && _safeDebuggerMethods.Contains(name)))) {
-                                                    names.Add(name);
-                                                }
-                                            }
                                             finally {
-                                                ComStubOps.SysFreeString(bstrName);
+                                                releaseFuncDesc(pTypeInfo, pFuncDesc);
                                             }
                                         }
                                     }
-                                    finally {
-                                        releaseFuncDesc(pTypeInfo, pFuncDesc);
+
+                                    if (cImplTypes > 0 &&
+                                        ComStubOps.TryGetVTableFunction(pTypeInfo, 8, out IntPtr getRefTypeOfImplTypeFunction) &&
+                                        ComStubOps.TryGetVTableFunction(pTypeInfo, 14, out IntPtr getRefTypeInfoFunction)) {
+                                        var getRefTypeOfImplType = (delegate* unmanaged[Stdcall]<IntPtr, uint, uint*, int>)getRefTypeOfImplTypeFunction;
+                                        var getRefTypeInfo = (delegate* unmanaged[Stdcall]<IntPtr, uint, IntPtr*, int>)getRefTypeInfoFunction;
+                                        for (uint implIndex = 0; implIndex < cImplTypes; implIndex++) {
+                                            uint hRef = 0;
+                                            IntPtr pBaseTypeInfo = IntPtr.Zero;
+                                            if (getRefTypeOfImplType(pTypeInfo, implIndex, &hRef) == 0 &&
+                                                getRefTypeInfo(pTypeInfo, hRef, &pBaseTypeInfo) == 0 &&
+                                                pBaseTypeInfo != IntPtr.Zero) {
+                                                typeInfoQueue.Enqueue(pBaseTypeInfo);
+                                            }
+                                        }
                                     }
+                                }
+                                finally {
+                                    releaseTypeAttr(pTypeInfo, pTypeAttr);
                                 }
                             }
                         }
                         finally {
-                            releaseTypeAttr(pTypeInfo, pTypeAttr);
+                            ComStubOps.Release(pTypeInfo);
                         }
                     }
                 }
                 finally {
-                    ComStubOps.Release(pTypeInfo);
+                    while (typeInfoQueue.Count > 0) {
+                        ComStubOps.Release(typeInfoQueue.Dequeue());
+                    }
                 }
                 return names.ToArray();
             }
@@ -359,13 +421,6 @@ namespace UiaAdapter.TemplateSyntax {
                 return true;
             }
 
-            uint currentLcid = (uint)global::System.Globalization.CultureInfo.CurrentCulture.LCID;
-            uint* lcidsToTest = stackalloc uint[4];
-            lcidsToTest[0] = 0;
-            lcidsToTest[1] = 1033;
-            lcidsToTest[2] = currentLcid;
-            lcidsToTest[3] = 1024;
-
             if (!ComStubOps.TryGetVTableFunction(pDispatch, 5, out IntPtr getIdsFunction))
                 return false;
             var getIDs = (delegate* unmanaged[Stdcall]<IntPtr, Guid*, IntPtr*, uint, uint, int*, int>)getIdsFunction;
@@ -388,8 +443,8 @@ namespace UiaAdapter.TemplateSyntax {
                     fixed (char* pChar = testName) {
                         rgszNames[0] = (IntPtr)pChar;
 
-                        for (int lcidIndex = 0; lcidIndex < 4; lcidIndex++) {
-                            uint testLcid = lcidsToTest[lcidIndex];
+                        for (int lcidIndex = 0; lcidIndex < ComBehavior.LcidsPriority.Length; lcidIndex++) {
+                            uint testLcid = ComBehavior.LcidsPriority[lcidIndex];
                             int outDispId = 0;
                             if (getIDs(pDispatch, pRiid, rgszNames, 1, testLcid, &outDispId) >= 0) {
                                 dispId = outDispId;
@@ -471,11 +526,19 @@ namespace UiaAdapter.TemplateSyntax {
                     int hr = invoke(pDispatch, dispId, pRiid, lcid, 3, &dp, pVarResult, &excepInfo, &argErr);
 
                     if (usedKnownDispId && hr < 0) {
-                        if (TryResolveDispId(pDispatch, name, bypassCache: false, tKey, out int dynamicId, out uint dynamicLcid)) {
+                        if (TryResolveDispId(pDispatch, name, bypassCache: false, tKey, out int dynamicId, out _)) {
+                            if (excepInfo.bstrDescription != IntPtr.Zero)
+                                ComStubOps.SysFreeString(excepInfo.bstrDescription);
+                            if (excepInfo.bstrSource != IntPtr.Zero)
+                                ComStubOps.SysFreeString(excepInfo.bstrSource);
+                            if (excepInfo.bstrHelpFile != IntPtr.Zero)
+                                ComStubOps.SysFreeString(excepInfo.bstrHelpFile);
+                            excepInfo = default(EXCEPINFO);
+                            argErr = 0;
                             _lastInvocationPath = ComInvocationPath.LateFallback;
                             ComStubOps.VariantClear((IntPtr)pVarResult);
                             ComStubOps.VariantInit((IntPtr)pVarResult);
-                            hr = invoke(pDispatch, dynamicId, pRiid, dynamicLcid, 3, &dp, pVarResult, &excepInfo, &argErr);
+                            hr = invoke(pDispatch, dynamicId, pRiid, lcid, 3, &dp, pVarResult, &excepInfo, &argErr);
                         }
                     }
 
@@ -518,7 +581,7 @@ namespace UiaAdapter.TemplateSyntax {
             return DirectInvokeCore(comObj, name, invokeMode, forceLateInvoke, knownDispId, ComInvokeKind.Method, typeKey, 2, arg0, arg1, null);
         }
 
-        private static object DirectInvokeCore(object comObj, string name, InvokeMode invokeMode, bool forceLateInvoke, int knownDispId, ComInvokeKind invokeKind, string typeKey, int rawCount, object arg0, object arg1, object[] args) {
+        private static object DirectInvokeCore(object comObj, string name, InvokeMode invokeMode, bool forceLateInvoke, int knownDispId, ComInvokeKind invokeKind, string typeKey, int rawCount, object arg0, object arg1, object[] args, ushort[] byRefSpecs = null) {
             if (comObj == null)
                 throw new ArgumentNullException(nameof(comObj));
             if (comObj is ComProxy asComProxy)
@@ -549,7 +612,8 @@ namespace UiaAdapter.TemplateSyntax {
 
                 if (!isPut && rawCount > 0) {
                     if (args != null) {
-                        while (rawCount > 0 && (
+                        while (rawCount > 0 &&
+                            (byRefSpecs == null || rawCount > byRefSpecs.Length || byRefSpecs[rawCount - 1] == 0) && (
                             args[rawCount - 1] == null ||
                             args[rawCount - 1] == global::System.Type.Missing ||
                             (args[rawCount - 1] is IComVariantValue v && v.IsMissing))) {
@@ -578,6 +642,12 @@ namespace UiaAdapter.TemplateSyntax {
                 for (int i = 0; i < argCount; i++)
                     ComStubOps.VariantInit(pArgs + (i * variantSize));
 
+                int byRefPoolBytes = byRefSpecs != null ? argumentBytes : 0;
+                byte* pByRefPool = stackalloc byte[byRefPoolBytes];
+                for (int i = 0; i < byRefPoolBytes; i++)
+                    pByRefPool[i] = 0;
+                byte* pTempArrayVar = stackalloc byte[byRefSpecs != null ? variantSize : 0];
+
                 byte* pVarResult = stackalloc byte[variantSize];
                 ComStubOps.VariantInit((IntPtr)pVarResult);
 
@@ -585,9 +655,21 @@ namespace UiaAdapter.TemplateSyntax {
                     for (int i = 0; i < argCount; i++) {
                         int argIndex = argCount - 1 - i;
                         object sourceArg = args != null ? args[argIndex] : (argIndex == 0 ? arg0 : arg1);
-                        object val = isPut ? ComProxy.Unwrap(sourceArg) : ComProxy.UnwrapForMethod(sourceArg);
                         byte* slot = (byte*)pArgs + (i * variantSize);
-                        ComStubOps.ObjectToVariant(val, slot);
+                        ushort byRefSpec = byRefSpecs != null && argIndex < byRefSpecs.Length ? byRefSpecs[argIndex] : (ushort)0;
+                        if ((byRefSpec & 0x4000) != 0) {
+                            byte* buf = pByRefPool + (argIndex * variantSize);
+                            bool isRefInput = (byRefSpec & 0x8000) != 0;
+                            ushort wireVt = (ushort)(byRefSpec & 0x7FFF);
+                            object unwrappedInput = isRefInput ? ComProxy.Unwrap(sourceArg) : null;
+                            ComStubOps.InitByRefBuffer(wireVt, isRefInput, unwrappedInput, buf, variantSize);
+                            *(ushort*)slot = wireVt;
+                            *(IntPtr*)(slot + 8) = (IntPtr)buf;
+                        }
+                        else {
+                            object val = isPut ? ComProxy.Unwrap(sourceArg) : ComProxy.UnwrapForMethod(sourceArg);
+                            ComStubOps.ObjectToVariant(val, slot);
+                        }
                     }
 
                     int putNamedArg = -3;
@@ -610,11 +692,19 @@ namespace UiaAdapter.TemplateSyntax {
                         int hr = invoke(pDispatch, dispId, pRiid, lcid, flags, &dp, pVarResult, &excepInfo, &argErr);
 
                         if (usedKnownDispId && hr < 0) {
-                            if (TryResolveDispId(pDispatch, name, bypassCache: false, tKey, out int dynamicId, out uint dynamicLcid)) {
+                            if (TryResolveDispId(pDispatch, name, bypassCache: false, tKey, out int dynamicId, out _)) {
+                                if (excepInfo.bstrDescription != IntPtr.Zero)
+                                    ComStubOps.SysFreeString(excepInfo.bstrDescription);
+                                if (excepInfo.bstrSource != IntPtr.Zero)
+                                    ComStubOps.SysFreeString(excepInfo.bstrSource);
+                                if (excepInfo.bstrHelpFile != IntPtr.Zero)
+                                    ComStubOps.SysFreeString(excepInfo.bstrHelpFile);
+                                excepInfo = default(EXCEPINFO);
+                                argErr = 0;
                                 _lastInvocationPath = ComInvocationPath.LateFallback;
                                 ComStubOps.VariantClear((IntPtr)pVarResult);
                                 ComStubOps.VariantInit((IntPtr)pVarResult);
-                                hr = invoke(pDispatch, dynamicId, pRiid, dynamicLcid, flags, &dp, pVarResult, &excepInfo, &argErr);
+                                hr = invoke(pDispatch, dynamicId, pRiid, lcid, flags, &dp, pVarResult, &excepInfo, &argErr);
                             }
                         }
 
@@ -639,10 +729,31 @@ namespace UiaAdapter.TemplateSyntax {
                             throw new global::System.Runtime.InteropServices.COMException(msg, realCode);
                         }
                     }
+
+                    if (byRefSpecs != null && args != null) {
+                        for (int argIndex = 0; argIndex < argCount; argIndex++) {
+                            ushort byRefSpec = argIndex < byRefSpecs.Length ? byRefSpecs[argIndex] : (ushort)0;
+                            if ((byRefSpec & 0x4000) != 0) {
+                                args[argIndex] = ComStubOps.ReadByRefBuffer<ComProxy>(
+                                    (ushort)(byRefSpec & 0x7FFF),
+                                    pByRefPool + (argIndex * variantSize),
+                                    pTempArrayVar);
+                            }
+                        }
+                    }
+
                     try { return ComStubOps.VariantToObject<ComProxy>(pVarResult); }
                     finally { ComStubOps.VariantClear((IntPtr)pVarResult); }
                 }
                 finally {
+                    if (byRefSpecs != null) {
+                        for (int argIndex = 0; argIndex < argCount; argIndex++) {
+                            ushort byRefSpec = argIndex < byRefSpecs.Length ? byRefSpecs[argIndex] : (ushort)0;
+                            if ((byRefSpec & 0x4000) != 0) {
+                                ComStubOps.ClearByRefBuffer((ushort)(byRefSpec & 0x7FFF), pByRefPool + (argIndex * variantSize));
+                            }
+                        }
+                    }
                     if (pArgs != IntPtr.Zero) {
                         for (int i = 0; i < argCount; i++)
                             ComStubOps.VariantClear(pArgs + (i * variantSize));
@@ -773,6 +884,46 @@ namespace UiaAdapter.TemplateSyntax {
             return raw;
         }
 
+        public static TWrapper InvokeWrapperByRef<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TWrapper>(object comObj, string name, InvokeMode invokeMode, bool forceLateInvoke, int knownDispId, string typeKey, object[] args, ushort[] byRefSpecs) where TWrapper : class {
+            if (TryGetBlockedMessage(comObj, out string message))
+                return ComProxy.CreateBlocked<TWrapper>(message);
+            return ApplyInvocationContext(ResolveWrapper<TWrapper>(DirectInvokeCore(comObj, name, invokeMode, forceLateInvoke, knownDispId, ComInvokeKind.Method, typeKey, args?.Length ?? 0, null, null, args, byRefSpecs), name), comObj, forceLateInvoke);
+        }
+
+        public static TWrapper InvokeCollectionItemByRef<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TWrapper>(object comObj, string name, InvokeMode invokeMode, bool forceLateInvoke, int knownDispId, string typeKey, object[] args, ushort[] byRefSpecs) where TWrapper : class {
+            try {
+                return InvokeWrapperByRef<TWrapper>(comObj, name, invokeMode, forceLateInvoke, knownDispId, typeKey, args, byRefSpecs);
+            }
+            catch (global::System.Runtime.InteropServices.COMException exception) when (
+                MissingConfig.ReturnMissingForMissingCollectionItem && MissingConfig.MissingCollectionItemHResults.Contains(exception.HResult)) {
+                return ApplyInvocationContext(ComProxy.Missing<TWrapper>(), comObj, forceLateInvoke);
+            }
+        }
+
+        public static TValue InvokeValueByRef<TValue>(object comObj, string name, InvokeMode invokeMode, bool forceLateInvoke, int knownDispId, string typeKey, object[] args, ushort[] byRefSpecs) where TValue : struct {
+            if (TryGetBlockedMessage(comObj, out _))
+                return default(TValue);
+            return ResolveValue<TValue>(DirectInvokeCore(comObj, name, invokeMode, forceLateInvoke, knownDispId, ComInvokeKind.Method, typeKey, args?.Length ?? 0, null, null, args, byRefSpecs), name);
+        }
+
+        public static string InvokeStringByRef(object comObj, string name, InvokeMode invokeMode, bool forceLateInvoke, int knownDispId, string typeKey, object[] args, ushort[] byRefSpecs) {
+            if (TryGetBlockedMessage(comObj, out string message))
+                return $"[{message}]";
+            object raw = DirectInvokeCore(comObj, name, invokeMode, forceLateInvoke, knownDispId, ComInvokeKind.Method, typeKey, args?.Length ?? 0, null, null, args, byRefSpecs);
+            return raw?.ToString() ?? string.Empty;
+        }
+
+        public static object InvokeDynamicValueByRef(object comObj, string name, InvokeMode invokeMode, bool forceLateInvoke, int knownDispId, string typeKey, object[] args, ushort[] byRefSpecs) {
+            if (TryGetBlockedMessage(comObj, out string message))
+                return $"[{message}]";
+            object raw = DirectInvokeCore(comObj, name, invokeMode, forceLateInvoke, knownDispId, ComInvokeKind.Method, typeKey, args?.Length ?? 0, null, null, args, byRefSpecs);
+            if (raw == null)
+                return ApplyInvocationContext(ComProxy.Missing(), comObj, forceLateInvoke);
+            if (ComStubOps.IsComObject(raw) || raw is IComWrapper)
+                return ApplyInvocationContext(ComObjectExtensions.ToComProxy(raw), comObj, forceLateInvoke);
+            return raw;
+        }
+
         public static void SetProperty<T>(object comObj, string name, InvokeMode invokeMode, T value, bool forceLateInvoke, int knownDispId, string typeKey) {
             DirectInvokeCore(comObj, name, invokeMode, forceLateInvoke, knownDispId, ComInvokeKind.PropertyPut, typeKey, 1, value, null, null);
         }
@@ -797,6 +948,7 @@ namespace UiaAdapter.TemplateSyntax {
         public static void SetPropertyRef(object comObj, string name, object value, InvokeMode invokeMode, bool forceLateInvoke, int knownDispId, string typeKey) => DirectInvokeCore(comObj, name, invokeMode, forceLateInvoke, knownDispId, ComInvokeKind.PropertyPutRef, typeKey, 1, ComProxy.UnwrapInterface(value), null, null);
         public static object InvokeMethod(object comObj, string name, InvokeMode invokeMode, bool forceLateInvoke, int knownDispId, params object[] args) => DirectInvokeCore(comObj, name, invokeMode, forceLateInvoke, knownDispId, ComInvokeKind.Method, "", args?.Length ?? 0, null, null, args);
         public static object InvokeMethod(object comObj, string name, InvokeMode invokeMode, bool forceLateInvoke, int knownDispId, string typeKey, object[] args) => DirectInvokeCore(comObj, name, invokeMode, forceLateInvoke, knownDispId, ComInvokeKind.Method, typeKey, args?.Length ?? 0, null, null, args);
+        public static object InvokeMethodByRef(object comObj, string name, InvokeMode invokeMode, bool forceLateInvoke, int knownDispId, string typeKey, object[] args, ushort[] byRefSpecs) => DirectInvokeCore(comObj, name, invokeMode, forceLateInvoke, knownDispId, ComInvokeKind.Method, typeKey, args?.Length ?? 0, null, null, args, byRefSpecs);
     }
 #if UIA_ADAPTER_TEMPLATE
 }

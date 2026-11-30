@@ -22,7 +22,7 @@ namespace UiaAdapter.ComRuntime {
         bool IsMissing { get; }
         object Value { get; }
     }
-
+    
     public interface IComBindingState : IComVariantValue {
         bool IsPoly { get; set; }
         bool IsLate { get; set; }
@@ -63,6 +63,11 @@ namespace UiaAdapter.ComRuntime {
             try { Dispose(); }
             catch { }
         }
+    }
+
+    public sealed class ComVariantArray {
+        public object[] Items { get; }
+        public ComVariantArray(params object[] items) => Items = items ?? Array.Empty<object>();
     }
 
     [StructLayout(LayoutKind.Sequential)]

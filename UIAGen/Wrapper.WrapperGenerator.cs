@@ -62,7 +62,7 @@ public partial class UiaAdapterWrapper {
     bool IsTypedCollection(CollectionType collectionType) => collectionType == CollectionType.typed || collectionType == CollectionType.typedAdobe;
     bool IsAdobeCollection(CollectionType collectionType) => collectionType == CollectionType.rawAdobe || collectionType == CollectionType.typedAdobe;
 
-    internal void GenerateStrongWrapper(string baseName, ITypeInfo typeInfo, Action<string> AppendLine) {
+    internal void GenerateStrongWrapper(string baseName, ITypeInfo typeInfo, Action<string> AppendLine, Guid? coClassClsid = null) {
         using var pAttrLease = TypeInfoDescriptor.TypeAttributes(typeInfo);
         nint pAttr = pAttrLease.Pointer;
         TYPEATTR attr = Marshal.PtrToStructure<TYPEATTR>(pAttr);
@@ -85,6 +85,7 @@ public partial class UiaAdapterWrapper {
             bool hasSpecificItemWrapper = singularCandidate != null &&
                 (KnownInterfaces.Contains(singularCandidate) ||
                  KnownExternalInterfaces.Contains(singularCandidate) ||
+                 singularCandidate.StartsWith("global::", StringComparison.Ordinal) ||
                  singularCandidate.Equals("string", StringComparison.OrdinalIgnoreCase));
 
             if (hasSpecificItemWrapper) {
@@ -115,30 +116,36 @@ public partial class UiaAdapterWrapper {
         bool baseHasGetMissing = collectionType == CollectionType.typedAdobe;
         string getMissingNewMod = baseHasGetMissing ? "new " : "";
         string safeTypeName = Sanitize(baseName);
+
+        MemberModel members = ReadMembers(typeInfo, itemName, IsTypedCollection(collectionType));
+        var props = members.Properties;
+        var funcs = members.Methods;
+        bool hasQuitMethod = coClassClsid.HasValue && funcs.Any(fn =>
+            GetCanonicalTypeName(fn.Name).Equals("Quit", StringComparison.OrdinalIgnoreCase) &&
+            GetCanonicalTypeName(ResolveWrapperTypeName(fn.RawReturnType, fn.Name)).TrimEnd('?') == "void");
+
+        string? parameterlessCtor = coClassClsid is Guid clsid
+                    ? /*lang=c#*/ $$"""
+                {{(hasQuitMethod ? "[global::System.Diagnostics.DebuggerBrowsable(global::System.Diagnostics.DebuggerBrowsableState.Never)]\n    private readonly bool _createdByConstructor;\n    " : "")}}public {{safeTypeName}}() : this(global::{{RootNamespace}}.ComInvoker.CreateInstance(new global::System.Guid("{{clsid:D}}"))) {
+                    {{(hasQuitMethod ? "_createdByConstructor = true;\n        " : "")}}if (ComBehavior == null)
+                        AttachBehavior(new ComBehavior());
+                    ComBehavior?.Tracker.GetCheckPoint();
+                }
+            """ : null;
+
         AppendLine(/*lang=c#*/ $$"""
 public class {{safeTypeName}}{{inheritance}} {
     public {{getMissingNewMod}}static {{safeTypeName}} GetMissing() => global::{{RootNamespace}}.ComProxy.Missing<{{safeTypeName}}>();
     {{(!IsTypedCollection(collectionType) && baseName.Equals("Application", StringComparison.OrdinalIgnoreCase)
         ? $"public {safeTypeName}(object comInstance) : base(comInstance) {{ AttachBehavior(new ComBehavior());}}"
         : $"public {safeTypeName}(object comInstance) : base(comInstance) {{ }}")}}
-{{(!IsTypedCollection(collectionType) && baseName.Equals("Application", StringComparison.OrdinalIgnoreCase) ? """
-    public static Application Create(string progId) {
-        using var appPtr = ComInvoker.CreateFromProgID(progId);
-        var app = new Application(appPtr);
-        app.ComBehavior?.Tracker.GetCheckPoint();
-        return app;
-    }
-""" : null)}}
+{{parameterlessCtor}}
 """);
-
         if (collectionType == CollectionType.rawAdobe)
             AppendLine(AdobeObjectsMembers);
 
         AdobeObjectsMemberSignatures? adobeObjectsSignatures = collectionType == CollectionType.typedAdobe ? GetAdobeObjectsMemberSignatures() : null;
 
-        MemberModel members = ReadMembers(typeInfo, attr.cFuncs, itemName, IsTypedCollection(collectionType));
-        var props = members.Properties;
-        var funcs = members.Methods;
         var (indexerHasGet, indexerHasSet, indexerHasSetPut, indexerHasSetRef, indexerParamCount, indexerRawRet, indexerWrapRet) = members.Indexer;
         HashSet<string> emittedWrapperMethodSignatures = new(StringComparer.OrdinalIgnoreCase);
         HashSet<string> emittedMemberNames = new(StringComparer.OrdinalIgnoreCase);
@@ -197,7 +204,7 @@ public class {{safeTypeName}}{{inheritance}} {
         var debuggerMethodMembers = funcs
             .Where(fn => IsAdobeCollection(collectionType) &&
                 IsSafeDebuggerMethod(fn.Name) &&
-                fn.Params.All(parameter => parameter.IsOptional))
+                fn.Params.All(parameter => parameter.IsOptional && parameter.Direction == ParamDirection.In))
             .Where(fn => !props.TryGetValue(fn.Name, out PropModel? prop) || !prop.HasGet)
             .GroupBy(fn => fn.Name, StringComparer.OrdinalIgnoreCase)
             .Select(group => group.First())
@@ -453,6 +460,7 @@ public class {{safeTypeName}}{{inheritance}} {
             string methodDeclRet = isVoidRet ? "void" :
                                    isStringRet ? "string" :
                                    isDynamicObjectRet ? "object" :
+                                   isArrayRet ? $"{QualifyType(cleanWrapRet[..^2])}[]" :
                                    isEnumFnRet ? QualifyType(cleanWrapRet) :
                                    isComProxyRet ? QualifyType("ComProxy") :
                                    isCollectionRet ? QualifyType(cleanWrapRet) :
@@ -461,24 +469,37 @@ public class {{safeTypeName}}{{inheritance}} {
             string methodIdentifier = SafeMemberName(fn.Name, baseName);
             string sanitizedFnName = Sanitize(fn.Name);
             string fnComName = GetCanonicalTypeName(fn.Name);
-            bool isApplicationQuit = baseName.Equals("Application", StringComparison.OrdinalIgnoreCase)
+            bool isApplicationQuit = hasQuitMethod
                                   && fnComName.Equals("Quit", StringComparison.OrdinalIgnoreCase);
+
+            bool hasByRef = fn.Params.Any(p => p.Direction != ParamDirection.In);
+            var paramNameSet = new HashSet<string>(fn.Params.Select(p => p.Name), StringComparer.Ordinal);
+            string argsLocal = "__uiaArgs";
+            while (paramNameSet.Contains(argsLocal))
+                argsLocal += "_";
+            string retLocal = "__uiaRet";
+            while (paramNameSet.Contains(retLocal))
+                retLocal += "_";
 
             List<string> declParams = new();
             List<string> declParamTypes = new();
             List<string> passParamsLate = new();
+            List<string> byRefArgInits = new();
+            List<string> byRefSpecs = new();
+            List<string> byRefAssignBacks = new();
 
             int lastRequiredIndex = -1;
             for (int i = 0; i < fn.Params.Count; i++) {
-                if (!fn.Params[i].IsOptional)
+                if (!fn.Params[i].IsOptional || fn.Params[i].Direction != ParamDirection.In)
                     lastRequiredIndex = i;
             }
 
             for (int i = 0; i < fn.Params.Count; i++) {
-                var (pName, pRawType, isOptional, hasDefault, defaultValue, firstEnumMember, isInterface) = fn.Params[i];
-                bool canEmitDefault = isOptional && i > lastRequiredIndex;
+                var (pName, pRawType, isOptional, hasDefault, defaultValue, firstEnumMember, isInterface, direction, nativeByRefVt) = fn.Params[i];
+                bool isByRef = direction != ParamDirection.In;
+                bool canEmitDefault = !isByRef && isOptional && i > lastRequiredIndex;
 
-                string pWrapType = GetCanonicalTypeName(ResolveWrapperTypeName(pRawType, pName));
+                string pWrapType = GetCanonicalTypeName(ResolveWrapperTypeName(pRawType, pName, allowNameFallback: false));
                 string cleanPWrapType = pWrapType.TrimEnd('?');
                 string cleanPWrapNoGlobal = cleanPWrapType.StartsWith("global::", StringComparison.Ordinal)
                     ? cleanPWrapType[8..]
@@ -487,32 +508,37 @@ public class {{safeTypeName}}{{inheritance}} {
                 bool isParamEnum = isParamExternal
                     ? (KnownExternalEnums.Contains(cleanPWrapNoGlobal) || KnownExternalEnums.Contains(cleanPWrapType))
                     : KnownEnums.Contains(cleanPWrapType);
-                bool isStringParam = pRawType == "string" || pName.Equals("VersionComments", StringComparison.OrdinalIgnoreCase);
+                bool isStringParam = pRawType == "string" || (!isByRef && pName.Equals("VersionComments", StringComparison.OrdinalIgnoreCase));
+                string dirPrefix = direction switch {
+                    ParamDirection.Out => "out ",
+                    ParamDirection.Ref => "ref ",
+                    _ => ""
+                };
 
                 string paramTypeForDecl;
                 if (pRawType == "void" || cleanPWrapType == "void") {
                     paramTypeForDecl = "object";
-                    declParams.Add(canEmitDefault ? $"object {pName} = default" : $"object {pName}");
+                    declParams.Add(canEmitDefault ? $"{dirPrefix}object {pName} = default" : $"{dirPrefix}object {pName}");
                 }
                 else if (isParamEnum) {
                     string qualified = QualifyType(cleanPWrapType);
                     paramTypeForDecl = qualified;
                     if (canEmitDefault) {
                         string defaultLiteral = FormatEnumDefaultLiteral(hasDefault, defaultValue, qualified, firstEnumMember);
-                        declParams.Add($"{qualified} {pName} = {defaultLiteral}");
+                        declParams.Add($"{dirPrefix}{qualified} {pName} = {defaultLiteral}");
                     }
                     else {
-                        declParams.Add($"{qualified} {pName}");
+                        declParams.Add($"{dirPrefix}{qualified} {pName}");
                     }
                 }
                 else if (isStringParam) {
                     paramTypeForDecl = "string";
                     if (canEmitDefault) {
                         string defaultLiteral = FormatStringDefaultLiteral(hasDefault, defaultValue);
-                        declParams.Add($"string {pName} = {defaultLiteral}");
+                        declParams.Add($"{dirPrefix}string {pName} = {defaultLiteral}");
                     }
                     else {
-                        declParams.Add($"string {pName}");
+                        declParams.Add($"{dirPrefix}string {pName}");
                     }
                 }
                 else if (IsPrimitiveType(cleanPWrapType)) {
@@ -520,26 +546,58 @@ public class {{safeTypeName}}{{inheritance}} {
                     paramTypeForDecl = qualified;
                     if (canEmitDefault) {
                         string defaultLiteral = FormatPrimitiveDefaultLiteral(hasDefault, defaultValue, cleanPWrapType);
-                        declParams.Add($"{qualified} {pName} = {defaultLiteral}");
+                        declParams.Add($"{dirPrefix}{qualified} {pName} = {defaultLiteral}");
                     }
                     else {
-                        declParams.Add($"{qualified} {pName}");
+                        declParams.Add($"{dirPrefix}{qualified} {pName}");
                     }
                 }
                 else {
-                    string qualified = QualifyType(cleanPWrapType);
+                    string qualified = cleanPWrapType.EndsWith("[]", StringComparison.Ordinal)
+                        ? $"{QualifyType(cleanPWrapType[..^2])}[]"
+                        : QualifyType(cleanPWrapType);
                     paramTypeForDecl = qualified;
-                    declParams.Add(canEmitDefault ? $"{qualified} {pName} = default" : $"{qualified} {pName}");
+                    declParams.Add(canEmitDefault ? $"{dirPrefix}{qualified} {pName} = default" : $"{dirPrefix}{qualified} {pName}");
                 }
 
-                declParamTypes.Add(NormalizeTypeForSignature(paramTypeForDecl));
+                declParamTypes.Add((isByRef ? "byref " : "") + NormalizeTypeForSignature(paramTypeForDecl));
 
                 bool isWrapperOrObjectParam = !isStringParam && !isParamEnum && !IsPrimitiveType(cleanPWrapType) &&
                     pRawType != "void" && cleanPWrapType != "void" &&
                     !cleanPWrapType.EndsWith("[]", StringComparison.Ordinal);
-                passParamsLate.Add(isInterface && isWrapperOrObjectParam
+                string passExpr = isInterface && isWrapperOrObjectParam && !isByRef
                     ? $"global::{RootNamespace}.ComProxy.UnwrapInterface({pName})"
-                    : pName);
+                    : pName;
+                passParamsLate.Add(passExpr);
+
+                if (hasByRef) {
+                    byRefArgInits.Add(direction == ParamDirection.Out ? "null" : passExpr);
+                    ushort spec = direction switch {
+                        ParamDirection.Out => (ushort)(0x4000 | nativeByRefVt),
+                        ParamDirection.Ref => (ushort)(0xC000 | nativeByRefVt),
+                        _ => 0
+                    };
+                    byRefSpecs.Add(spec == 0 ? "0" : $"0x{spec:X4}");
+
+                    if (isByRef) {
+                        if (pRawType == "void" || cleanPWrapType == "void" || cleanPWrapType == "object") {
+                            byRefAssignBacks.Add($"{pName} = UnwrapOutDynamic({argsLocal}[{i}]);");
+                        }
+                        else if (isStringParam) {
+                            byRefAssignBacks.Add($"{pName} = UnwrapOutString({argsLocal}[{i}]);");
+                        }
+                        else if (cleanPWrapType.EndsWith("[]", StringComparison.Ordinal)) {
+                            string elemType = cleanPWrapType[..^2];
+                            byRefAssignBacks.Add($"{pName} = UnwrapOutArray<{QualifyType(elemType)}>({argsLocal}[{i}], \"{fnComName}\");");
+                        }
+                        else if (isParamEnum || IsPrimitiveType(cleanPWrapType)) {
+                            byRefAssignBacks.Add($"{pName} = UnwrapOutValue<{paramTypeForDecl}>({argsLocal}[{i}], \"{fnComName}\");");
+                        }
+                        else {
+                            byRefAssignBacks.Add($"{pName} = Wrap<{paramTypeForDecl}>({argsLocal}[{i}]);");
+                        }
+                    }
+                }
             }
 
             string methodHidingKey = $"{methodIdentifier}({string.Join(", ", declParamTypes)})";
@@ -548,19 +606,78 @@ public class {{safeTypeName}}{{inheritance}} {
             string signature = $"{newMod}{signatureWithoutNew}";
             string lateArgsStrWithComma = passParamsLate.Count > 0 ? ", " + string.Join(", ", passParamsLate) : "";
 
-            if (emittedWrapperMethodSignatures.Add(signatureWithoutNew)) {
+            if (emittedWrapperMethodSignatures.Add(methodHidingKey)) {
                 if (collectionType == CollectionType.rawAdobe) {
                     _emittedAdobeObjectsMethodNames.Add(methodIdentifier);
                     _emittedAdobeObjectsMethodSignatures.Add(methodHidingKey);
                 }
 
-                if (isVoidRet) {
+                if (hasByRef) {
+                    string argsArrayExpr = $"object[] {argsLocal} = new object[] {{ {string.Join(", ", byRefArgInits)} }};";
+                    string specsArrayExpr = $"new ushort[] {{ {string.Join(", ", byRefSpecs)} }}";
+                    string assignBackBlock = string.Join(Environment.NewLine + "        ", byRefAssignBacks);
+
+                    if (isVoidRet) {
+                        AppendLine(isApplicationQuit
+                            ? /*lang=c#*/ $$"""
+                                public {{signature}} {
+                                    if (_createdByConstructor)
+                                        ComBehavior?.Tracker.Clear();
+                                    {{argsArrayExpr}}
+                                    InvokeVoidByRef("{{fnComName}}", {{fn.DispId}}, {{argsLocal}}, {{specsArrayExpr}});
+                                    {{assignBackBlock}}
+                                    if (_createdByConstructor)
+                                        Dispose();
+                                }
+                            """
+                            : /*lang=c#*/ $$"""
+                                public {{signature}} {
+                                    {{argsArrayExpr}}
+                                    InvokeVoidByRef("{{fnComName}}", {{fn.DispId}}, {{argsLocal}}, {{specsArrayExpr}});
+                                    {{assignBackBlock}}
+                                }
+                            """);
+                    }
+                    else {
+                        string invokeExpr;
+                        if (isStringRet) {
+                            invokeExpr = $"InvokeStringByRef(\"{fnComName}\", {fn.DispId}, {argsLocal}, {specsArrayExpr})";
+                        }
+                        else if (isDynamicObjectRet) {
+                            invokeExpr = $"InvokeDynamicValueByRef(\"{fnComName}\", {fn.DispId}, {argsLocal}, {specsArrayExpr})";
+                        }
+                        else if (isArrayRet) {
+                            string elementType = cleanWrapRet[..^2];
+                            invokeExpr = $"InvokeArrayByRef<{QualifyType(elementType)}>(\"{fnComName}\", {fn.DispId}, {argsLocal}, {specsArrayExpr})";
+                        }
+                        else if (isWrapperOrCollectionRet) {
+                            string targetWrapper = isComProxyRet ? QualifyType("ComProxy") : QualifyType(cleanWrapRet);
+                            string invoker = isCollectionItemLookup ? "InvokeCollectionItemByRef" : "InvokeWrapperByRef";
+                            invokeExpr = $"{invoker}<{targetWrapper}>(\"{fnComName}\", {fn.DispId}, {argsLocal}, {specsArrayExpr})";
+                        }
+                        else {
+                            invokeExpr = $"InvokeValueByRef<{QualifyType(cleanWrapRet)}>(\"{fnComName}\", {fn.DispId}, {argsLocal}, {specsArrayExpr})";
+                        }
+
+                        AppendLine(/*lang=c#*/ $$"""
+                            public {{signature}} {
+                                {{argsArrayExpr}}
+                                {{methodDeclRet}} {{retLocal}} = {{invokeExpr}};
+                                {{assignBackBlock}}
+                                return {{retLocal}};
+                            }
+                        """);
+                    }
+                }
+                else if (isVoidRet) {
                     AppendLine(isApplicationQuit
                         ? /*lang=c#*/ $$"""
                             public {{signature}} {
-                                ComBehavior?.Tracker.Clear();
+                                if (_createdByConstructor)
+                                    ComBehavior?.Tracker.Clear();
                                 InvokeVoid("{{fnComName}}", {{fn.DispId}}{{lateArgsStrWithComma}});
-                                Dispose();
+                                if (_createdByConstructor)
+                                    Dispose();
                             }
                         """
                         : $"    public {signature} => InvokeVoid(\"{fnComName}\", {fn.DispId}{lateArgsStrWithComma});");

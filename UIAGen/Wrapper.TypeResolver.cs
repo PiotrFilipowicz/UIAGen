@@ -53,6 +53,9 @@ public partial class UiaAdapterWrapper {
     }
 
     private string ResolveRawTypeName(TYPEDESC tdesc, ITypeInfo typeInfo, int depth = 0) {
+        if (depth > 8)
+            return "object";
+
         VarEnum vt = (VarEnum)tdesc.vt;
         if ((vt & VarEnum.VT_ARRAY) != 0) {
             VarEnum elementType = vt & ~VarEnum.VT_ARRAY;
@@ -60,7 +63,7 @@ public partial class UiaAdapterWrapper {
         }
 
         return vt switch {
-            VarEnum.VT_VOID => "void",
+            VarEnum.VT_VOID or VarEnum.VT_HRESULT => "void",
             VarEnum.VT_BOOL => "bool",
             VarEnum.VT_I1 or VarEnum.VT_UI1 => "byte",
             VarEnum.VT_I2 => "short",
@@ -75,17 +78,33 @@ public partial class UiaAdapterWrapper {
             VarEnum.VT_DISPATCH or VarEnum.VT_UNKNOWN or VarEnum.VT_VARIANT => "object",
             VarEnum.VT_PTR => ResolveRawPointerType(tdesc.lpValue, typeInfo, depth + 1),
             VarEnum.VT_SAFEARRAY => ResolveRawPointerType(tdesc.lpValue, typeInfo, depth + 1) + "[]",
-            VarEnum.VT_USERDEFINED => ResolveRawUserDefined(tdesc.lpValue, typeInfo),
+            VarEnum.VT_USERDEFINED => ResolveRawUserDefined(tdesc.lpValue, typeInfo, depth),
             _ => "object"
         };
     }
 
-    private string ResolveRawReturnTypeName(TYPEDESC tdesc, ITypeInfo typeInfo) {
-        return (VarEnum)tdesc.vt == VarEnum.VT_VARIANT
-            ? "ComProxy"
-            : ResolveRawTypeName(tdesc, typeInfo);
+    private static bool IsDispatchOrUnknownPointer(TYPEDESC tdesc, int depth = 0) {
+        if (depth > 8)
+            return false;
+
+        VarEnum vt = (VarEnum)tdesc.vt;
+        if (vt is VarEnum.VT_DISPATCH or VarEnum.VT_UNKNOWN)
+            return true;
+
+        if (vt == VarEnum.VT_PTR && tdesc.lpValue != IntPtr.Zero) {
+            TYPEDESC inner = Marshal.PtrToStructure<TYPEDESC>(tdesc.lpValue);
+            return IsDispatchOrUnknownPointer(inner, depth + 1);
+        }
+
+        return false;
     }
 
+    private string ResolveRawReturnTypeName(TYPEDESC tdesc, ITypeInfo typeInfo) {
+        string raw = ResolveRawTypeName(tdesc, typeInfo);
+        if (raw == "object" && IsDispatchOrUnknownPointer(tdesc))
+            return "ComProxy";
+        return raw;
+    }
     private static string ResolveRawArrayElementType(VarEnum vt) => vt switch {
         VarEnum.VT_BOOL => "bool",
         VarEnum.VT_I1 or VarEnum.VT_UI1 => "byte",
@@ -102,7 +121,7 @@ public partial class UiaAdapterWrapper {
     };
 
     private string ResolveRawPointerType(nint pTarget, ITypeInfo typeInfo, int depth = 0) {
-        if (pTarget == 0 || depth > 3)
+        if (pTarget == 0 || depth > 8)
             return "object";
         try {
             TYPEDESC inner = Marshal.PtrToStructure<TYPEDESC>(pTarget);
@@ -113,7 +132,10 @@ public partial class UiaAdapterWrapper {
         }
     }
 
-    private string ResolveRawUserDefined(nint hRef, ITypeInfo typeInfo) {
+    private string ResolveRawUserDefined(nint hRef, ITypeInfo typeInfo, int depth = 0) {
+        if (depth > 8)
+            return "object";
+
         try {
             int refHandle = unchecked((int)hRef);
             typeInfo.GetRefTypeInfo(refHandle, out ITypeInfo refInfo);
@@ -128,15 +150,16 @@ public partial class UiaAdapterWrapper {
             TYPEATTR attr = Marshal.PtrToStructure<TYPEATTR>(pAttr);
             TYPEKIND kind = attr.typekind;
 
+            if (kind == TYPEKIND.TKIND_ALIAS) {
+                return ResolveRawTypeName(attr.tdescAlias, refInfo, depth + 1);
+            }
+
             string prefix = "";
             refInfo.GetContainingTypeLib(out ITypeLib containingTypeLib, out _);
             if (containingTypeLib != null) {
                 TYPELIBATTR libAttr = TypeInfoDescriptor.LibraryAttributes(containingTypeLib);
 
-                typeInfo.GetContainingTypeLib(out ITypeLib currentTypeLib, out _);
-                TYPELIBATTR currentLibAttr = TypeInfoDescriptor.LibraryAttributes(currentTypeLib);
-
-                if (libAttr.guid != currentLibAttr.guid) {
+                if (libAttr.guid != this.TypeLibGuid) {
                     if (ExternalTypeLibs.TryGetValue(libAttr.guid, out string? extNamespace)) {
                         prefix = $"global::{extNamespace}.";
                     }
@@ -184,7 +207,7 @@ public partial class UiaAdapterWrapper {
         }
     }
 
-    private string ResolveWrapperTypeName(string rawType, string fallbackOrPropName) {
+    private string ResolveWrapperTypeName(string rawType, string fallbackOrPropName, bool allowNameFallback = true) {
         rawType = GetCanonicalTypeName(rawType);
         int lastDot = rawType.LastIndexOf('.');
         string prefix = lastDot > 0 ? rawType.Substring(0, lastDot + 1) : "";
@@ -210,9 +233,11 @@ public partial class UiaAdapterWrapper {
         if (!string.IsNullOrEmpty(prefix) || KnownEnums.Contains(baseRaw))
             return prefix + baseRaw;
 
-        string baseFallback = GetBaseName(fallbackOrPropName);
-        if (typeNameOnly == "object" && KnownInterfaces.Contains(baseFallback))
-            return baseFallback;
+        if (allowNameFallback) {
+            string baseFallback = GetBaseName(fallbackOrPropName);
+            if (typeNameOnly == "object" && KnownInterfaces.Contains(baseFallback))
+                return baseFallback;
+        }
 
         return rawType;
     }

@@ -67,8 +67,8 @@ namespace UiaAdapter.ComRuntime {
             int* indices = stackalloc int[2];
             for (int row = 0; row < rows; row++) {
                 for (int column = 0; column < columns; column++) {
-                    indices[0] = columnLowerBound + column;
-                    indices[1] = rowLowerBound + row;
+                    indices[0] = rowLowerBound + row;
+                    indices[1] = columnLowerBound + column;
                     TNative element = default(TNative);
                     Marshal.ThrowExceptionForHR(SafeArrayGetElement(psa, indices, &element));
                     result[row, column] = convert(element);
@@ -112,8 +112,8 @@ namespace UiaAdapter.ComRuntime {
             int* indices = stackalloc int[2];
             for (int row = 0; row < rows; row++) {
                 for (int column = 0; column < columns; column++) {
-                    indices[0] = columnLowerBound + column;
-                    indices[1] = rowLowerBound + row;
+                    indices[0] = rowLowerBound + row;
+                    indices[1] = columnLowerBound + column;
                     VariantInit((IntPtr)element);
                     try {
                         Marshal.ThrowExceptionForHR(SafeArrayGetElement(psa, indices, element));
@@ -221,8 +221,7 @@ namespace UiaAdapter.ComRuntime {
                         case 7:
                             return ReadSafeArray2D<double, DateTime>(psa, rowLowerBound, rows, columnLowerBound, columns, DateTime.FromOADate);
                         case 8:
-                            return ReadSafeArray2D<IntPtr, string>(psa, rowLowerBound, rows, columnLowerBound, columns, value =>
-                            {
+                            return ReadSafeArray2D<IntPtr, string>(psa, rowLowerBound, rows, columnLowerBound, columns, value => {
                                 try { return BstrToString(value) ?? string.Empty; }
                                 finally { if (value != IntPtr.Zero) SysFreeString(value); }
                             });
@@ -282,6 +281,8 @@ namespace UiaAdapter.ComRuntime {
                     return BstrToString(*(IntPtr*)(slot + 8)) ?? string.Empty;      // VT_BSTR
                 case 9:
                     return LeaseComPointer<TEmpty>(*(IntPtr*)(slot + 8));           // VT_DISPATCH (NULL means Nothing)
+                case 10:
+                    return *(int*)(slot + 8);                                       // VT_ERROR (np. #DIV/0!, #N/A w Excelu)
                 case 11:
                     return *(short*)(slot + 8) != 0;                               // VT_BOOL
                 case 13:
@@ -318,6 +319,30 @@ namespace UiaAdapter.ComRuntime {
             if (variantValue.Value != null)
                 return variantValue.Value;
             return variantValue.ComPointer != IntPtr.Zero ? variantValue : null;
+        }
+
+        private static IntPtr CreateVariantSafeArray(object[] objArray) {
+            SAFEARRAYBOUND bound = new SAFEARRAYBOUND { cElements = (uint)objArray.Length, lLbound = 0 };
+            IntPtr psa = SafeArrayCreate(12 /* VT_VARIANT */, 1, &bound);
+            if (psa == IntPtr.Zero)
+                throw new OutOfMemoryException("Failed to create SAFEARRAY(VARIANT).");
+
+            int variantSize = IntPtr.Size == 8 ? 24 : 16;
+            byte* elemVar = stackalloc byte[variantSize];
+
+            try {
+                for (int i = 0; i < objArray.Length; i++) {
+                    int idx = i;
+                    VariantInit((IntPtr)elemVar);
+                    try {
+                        ObjectToVariant(objArray[i], elemVar);
+                        Marshal.ThrowExceptionForHR(SafeArrayPutElement(psa, &idx, elemVar));
+                    }
+                    finally { VariantClear((IntPtr)elemVar); }
+                }
+            }
+            catch { SafeArrayDestroy(psa); throw; }
+            return psa;
         }
 
         // --- Pack an object directly into a stack-allocated VARIANT (Native AOT-compatible) ---
@@ -568,6 +593,10 @@ namespace UiaAdapter.ComRuntime {
                 *(ushort*)slot = 0x2000 | 7; // VT_ARRAY | VT_DATE
                 *(IntPtr*)(slot + 8) = psa;
             }
+            else if (val is ComVariantArray variantArray) {
+                *(ushort*)slot = 0x2000 | 12; // VT_ARRAY | VT_VARIANT
+                *(IntPtr*)(slot + 8) = CreateVariantSafeArray(variantArray.Items);
+            }
             else if (val is object[] objArray) {
                 if (objArray.Length == 0) {
                     SAFEARRAYBOUND bound = new SAFEARRAYBOUND { cElements = 0, lLbound = 0 };
@@ -583,18 +612,25 @@ namespace UiaAdapter.ComRuntime {
                     // If all elements are integers or all are strings, convert to SAFEARRAY(VT_I4) or SAFEARRAY(VT_BSTR), respectively.
                     bool allInts = true;
                     bool allStrings = true;
+                    bool allDispatches = true;
                     int[] convertedInts = new int[objArray.Length];
+                    IntPtr[] convertedDispatches = new IntPtr[objArray.Length];
 
                     for (int i = 0; i < objArray.Length; i++) {
-                        object? unwrapped = Unwrap(objArray[i]);
+                        object? raw = objArray[i];
+                        object? unwrapped = Unwrap(raw);
                         if (unwrapped == null)
                             throw new ArgumentNullException($"Element at index {i} in the objArray is null.");
+
                         if (!TryConvertToInt32(unwrapped, out convertedInts[i]))
                             allInts = false;
                         if (!(unwrapped is string))
                             allStrings = false;
+                        if (!TryGetDispatchPointer(raw, out convertedDispatches[i]) &&
+                            !TryGetDispatchPointer(unwrapped, out convertedDispatches[i])) {
+                            allDispatches = false;
+                        }
                     }
-
                     if (allInts) {
                         ObjectToVariant(convertedInts, pVar);
                     }
@@ -605,31 +641,14 @@ namespace UiaAdapter.ComRuntime {
                         }
                         ObjectToVariant(convertedStrings, pVar);
                     }
+                    else if (allDispatches) {
+                        *(ushort*)slot = 0x2000 | 9; // VT_ARRAY | VT_DISPATCH
+                        *(IntPtr*)(slot + 8) = CreateDispatchSafeArray(convertedDispatches);
+                    }
                     else {
                         // VT_ARRAY | VT_VARIANT (1D) — General-purpose container for mixed types
-                        SAFEARRAYBOUND bound = new SAFEARRAYBOUND { cElements = (uint)objArray.Length, lLbound = 0 };
-                        IntPtr psa = SafeArrayCreate(12 /* VT_VARIANT */, 1, &bound);
-                        if (psa == IntPtr.Zero)
-                            throw new OutOfMemoryException("Failed to create SAFEARRAY(VARIANT).");
-
-                        int variantSize = IntPtr.Size == 8 ? 24 : 16;
-                        byte* elemVar = stackalloc byte[variantSize];
-
-                        try {
-                            for (int i = 0; i < objArray.Length; i++) {
-                                int idx = i;
-                                VariantInit((IntPtr)elemVar);
-                                try {
-                                    ObjectToVariant(objArray[i], elemVar);
-                                    Marshal.ThrowExceptionForHR(SafeArrayPutElement(psa, &idx, elemVar));
-                                }
-                                finally { VariantClear((IntPtr)elemVar); }
-                            }
-                        }
-                        catch { SafeArrayDestroy(psa); throw; }
-
                         *(ushort*)slot = 0x2000 | 12; // VT_ARRAY | VT_VARIANT
-                        *(IntPtr*)(slot + 8) = psa;
+                        *(IntPtr*)(slot + 8) = CreateVariantSafeArray(objArray);
                     }
                 }
             }
@@ -638,7 +657,7 @@ namespace UiaAdapter.ComRuntime {
                 object[] objArr = new object[genArray.Length];
                 for (int i = 0; i < genArray.Length; i++) {
                     object? element = genArray.GetValue(i);
-                    if(element == null)
+                    if (element == null)
                         throw new ArgumentNullException($"Element at index {i} in the genArray is null.");
                     objArr[i] = element;
                 }
@@ -650,8 +669,8 @@ namespace UiaAdapter.ComRuntime {
                 int cols = matrix.GetLength(1);
 
                 SAFEARRAYBOUND* bounds = stackalloc SAFEARRAYBOUND[2];
-                bounds[0] = new SAFEARRAYBOUND { cElements = (uint)cols, lLbound = 1 };
-                bounds[1] = new SAFEARRAYBOUND { cElements = (uint)rows, lLbound = 1 };
+                bounds[0] = new SAFEARRAYBOUND { cElements = (uint)rows, lLbound = 1 };
+                bounds[1] = new SAFEARRAYBOUND { cElements = (uint)cols, lLbound = 1 };
 
                 IntPtr psa = SafeArrayCreate(12 /* VT_VARIANT */, 2, bounds);
                 if (psa == IntPtr.Zero)
@@ -664,8 +683,8 @@ namespace UiaAdapter.ComRuntime {
                 try {
                     for (int r = 0; r < rows; r++) {
                         for (int c = 0; c < cols; c++) {
-                            indices[0] = c + 1; // dim 0 = columns
-                            indices[1] = r + 1; // dim 1 = rows
+                            indices[0] = r + 1; // dim 0 = rows
+                            indices[1] = c + 1; // dim 1 = columns
 
                             VariantInit((IntPtr)elemVar);
                             try {
@@ -693,6 +712,218 @@ namespace UiaAdapter.ComRuntime {
             }
             else {
                 throw new NotSupportedException($"Type {val.GetType().FullName} has no explicit Native AOT-compatible VARIANT encoder.");
+            }
+        }
+
+        public static void InitByRefBuffer(ushort wireVt, bool isInput, object? inputValue, byte* buf, int variantSize) {
+            for (int i = 0; i < variantSize; i++)
+                buf[i] = 0;
+
+            ushort baseVt = (ushort)(wireVt & 0x2FFF);
+            if (baseVt == 12) { // VT_VARIANT
+                VariantInit((IntPtr)buf);
+                if (isInput && inputValue != null) {
+                    if (inputValue == global::System.Type.Missing) {
+                        ObjectToVariant(inputValue, buf);
+                    }
+                    else if (!(inputValue is IComVariantValue cv && cv.IsMissing)) {
+                        ObjectToVariant(inputValue, buf);
+                    }
+                }
+                return;
+            }
+
+            if (!isInput || inputValue == null)
+                return;
+
+            if (baseVt == 8) { // VT_BSTR
+                string s = inputValue as string ?? inputValue.ToString() ?? string.Empty;
+                *(IntPtr*)buf = StringToBstr(s);
+                return;
+            }
+
+            if (baseVt == 9) { // VT_DISPATCH
+                if (inputValue is IntPtr pIn && pIn != IntPtr.Zero) {
+                    if (QueryInterface(pIn, in IID_IDispatch, out IntPtr pDisp) == 0 && pDisp != IntPtr.Zero)
+                        *(IntPtr*)buf = pDisp;
+                    else {
+                        AddRef(pIn);
+                        *(IntPtr*)buf = pIn;
+                    }
+                }
+                else if (TryGetDispatchPointer(inputValue, out IntPtr pDispRaw) && pDispRaw != IntPtr.Zero) {
+                    AddRef(pDispRaw);
+                    *(IntPtr*)buf = pDispRaw;
+                }
+                return;
+            }
+
+            if (baseVt == 13) { // VT_UNKNOWN
+                if (inputValue is IntPtr pIn && pIn != IntPtr.Zero) {
+                    AddRef(pIn);
+                    *(IntPtr*)buf = pIn;
+                }
+                else if (TryGetDispatchPointer(inputValue, out IntPtr pUnkRaw) && pUnkRaw != IntPtr.Zero) {
+                    AddRef(pUnkRaw);
+                    *(IntPtr*)buf = pUnkRaw;
+                }
+                return;
+            }
+
+            if ((baseVt & 0x2000) != 0) { // VT_ARRAY | elemVt
+                if ((baseVt & 0x0FFF) == 12 && inputValue is object[] objArr) {
+                    *(IntPtr*)buf = CreateVariantSafeArray(objArr);
+                    return;
+                }
+
+                byte* tempVar = stackalloc byte[variantSize];
+                VariantInit((IntPtr)tempVar);
+                try {
+                    ObjectToVariant(inputValue, tempVar);
+                    if ((*(ushort*)tempVar & 0x2000) != 0) {
+                        *(IntPtr*)buf = *(IntPtr*)(tempVar + 8);
+                        *(ushort*)tempVar = 0; // ownership transferred to buf
+                    }
+                }
+                finally {
+                    VariantClear((IntPtr)tempVar);
+                }
+                return;
+            }
+
+            var culture = global::System.Globalization.CultureInfo.InvariantCulture;
+            switch (baseVt) {
+                case 2:
+                    *(short*)buf = global::System.Convert.ToInt16(inputValue, culture);
+                    break;
+                case 3:
+                case 10:
+                case 22:
+                    *(int*)buf = global::System.Convert.ToInt32(inputValue, culture);
+                    break;
+                case 4:
+                    *(float*)buf = global::System.Convert.ToSingle(inputValue, culture);
+                    break;
+                case 5:
+                    *(double*)buf = global::System.Convert.ToDouble(inputValue, culture);
+                    break;
+                case 6:
+                    *(long*)buf = decimal.ToOACurrency(global::System.Convert.ToDecimal(inputValue, culture));
+                    break;
+                case 7:
+                    DateTime dt = inputValue is DateTime d ? d : global::System.Convert.ToDateTime(inputValue, culture);
+                    *(double*)buf = dt.ToOADate();
+                    break;
+                case 11:
+                    *(short*)buf = (short)(global::System.Convert.ToBoolean(inputValue, culture) ? -1 : 0);
+                    break;
+                case 14: {
+                    int[] bits = decimal.GetBits(global::System.Convert.ToDecimal(inputValue, culture));
+                    *(ushort*)buf = 0;
+                    *(byte*)(buf + 2) = (byte)((bits[3] >> 16) & 0x7F);
+                    *(byte*)(buf + 3) = (byte)((bits[3] & int.MinValue) != 0 ? 0x80 : 0);
+                    *(uint*)(buf + 4) = (uint)bits[2];
+                    *(ulong*)(buf + 8) = (uint)bits[0] | ((ulong)(uint)bits[1] << 32);
+                    break;
+                }
+                case 16:
+                    *(sbyte*)buf = global::System.Convert.ToSByte(inputValue, culture);
+                    break;
+                case 17:
+                    *(byte*)buf = global::System.Convert.ToByte(inputValue, culture);
+                    break;
+                case 18:
+                    *(ushort*)buf = global::System.Convert.ToUInt16(inputValue, culture);
+                    break;
+                case 19:
+                case 23:
+                    *(uint*)buf = global::System.Convert.ToUInt32(inputValue, culture);
+                    break;
+                case 20:
+                    *(long*)buf = global::System.Convert.ToInt64(inputValue, culture);
+                    break;
+                case 21:
+                    *(ulong*)buf = global::System.Convert.ToUInt64(inputValue, culture);
+                    break;
+                default:
+                    throw new NotSupportedException($"Unsupported ByRef VARIANT type: 0x{wireVt:X4}.");
+            }
+        }
+
+        public static object? ReadByRefBuffer<TEmpty>(ushort wireVt, byte* buf, byte* tempVariantBuf)
+            where TEmpty : class, IComVariantValue, new() {
+            ushort baseVt = (ushort)(wireVt & 0x2FFF);
+            if (baseVt == 12)
+                return VariantToObject<TEmpty>(buf);
+
+            if (baseVt == 8)
+                return BstrToString(*(IntPtr*)buf) ?? string.Empty;
+
+            if (baseVt is 9 or 13) {
+                IntPtr ptr = *(IntPtr*)buf;
+                if (ptr == IntPtr.Zero)
+                    return null;
+                *(IntPtr*)buf = IntPtr.Zero; // ownership transferred to ComPointerLease
+                return ComPointerLease.TakeOwnership(ptr);
+            }
+
+            if ((baseVt & 0x2000) != 0) {
+                IntPtr psa = *(IntPtr*)buf;
+                if (psa == IntPtr.Zero)
+                    return Array.Empty<object>();
+                VariantInit((IntPtr)tempVariantBuf);
+                *(ushort*)tempVariantBuf = baseVt;
+                *(IntPtr*)(tempVariantBuf + 8) = psa;
+                return VariantToObject<TEmpty>(tempVariantBuf);
+            }
+
+            return baseVt switch {
+                2 => *(short*)buf,
+                3 or 10 or 22 => *(int*)buf,
+                4 => *(float*)buf,
+                5 => *(double*)buf,
+                6 => decimal.FromOACurrency(*(long*)buf),
+                7 => DateTime.FromOADate(*(double*)buf),
+                11 => *(short*)buf != 0,
+                14 => VariantDecimalToObject(buf),
+                16 => *(sbyte*)buf,
+                17 => *(byte*)buf,
+                18 => *(ushort*)buf,
+                19 or 23 => *(uint*)buf,
+                20 => *(long*)buf,
+                21 => *(ulong*)buf,
+                _ => throw new NotSupportedException($"Unsupported ByRef VARIANT type: 0x{wireVt:X4}.")
+            };
+        }
+
+        public static void ClearByRefBuffer(ushort wireVt, byte* buf) {
+            ushort baseVt = (ushort)(wireVt & 0x2FFF);
+            if (baseVt == 12) {
+                VariantClear((IntPtr)buf);
+                return;
+            }
+            if (baseVt == 8) {
+                IntPtr bstr = *(IntPtr*)buf;
+                if (bstr != IntPtr.Zero) {
+                    SysFreeString(bstr);
+                    *(IntPtr*)buf = IntPtr.Zero;
+                }
+                return;
+            }
+            if (baseVt is 9 or 13) {
+                IntPtr ptr = *(IntPtr*)buf;
+                if (ptr != IntPtr.Zero) {
+                    Release(ptr);
+                    *(IntPtr*)buf = IntPtr.Zero;
+                }
+                return;
+            }
+            if ((baseVt & 0x2000) != 0) {
+                IntPtr psa = *(IntPtr*)buf;
+                if (psa != IntPtr.Zero) {
+                    SafeArrayDestroy(psa);
+                    *(IntPtr*)buf = IntPtr.Zero;
+                }
             }
         }
     }

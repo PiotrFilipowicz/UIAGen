@@ -22,11 +22,15 @@ using UiaAdapter.ComRuntime;
 namespace UiaAdapter.TemplateSyntax {
 #endif
 
+    internal sealed class ComOwnedPointer {
+        internal IntPtr Pointer { get; }
+        internal ComOwnedPointer(IntPtr pointer) => Pointer = pointer;
+    }
+
     // =========================================================================
     // ComStub BASE CLASS (POINTER OWNERSHIP AND NATIVE AOT COM HELPERS)
     // =========================================================================
     public unsafe class ComStub : IDisposable, IComWrapper {
-        [DebuggerBrowsable(DebuggerBrowsableState.Never)]
         public IntPtr ComPointer { get; private set; }
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]
         public IComBehavior ComBehavior { get; private set; }
@@ -36,7 +40,10 @@ namespace UiaAdapter.TemplateSyntax {
                 throw new ArgumentNullException(nameof(source));
             ComBehavior = (source as ComStub)?.ComBehavior;
 
-            if (source is IntPtr pointer) {
+            if (source is ComOwnedPointer owned) {
+                ComPointer = owned.Pointer;
+            }
+            else if (source is IntPtr pointer) {
                 if (pointer == IntPtr.Zero)
                     return;
                 if (ComStubOps.QueryInterface(pointer, in ComStubOps.IID_IDispatch, out IntPtr dispatch) == 0 && dispatch != IntPtr.Zero) {
@@ -47,9 +54,11 @@ namespace UiaAdapter.TemplateSyntax {
                     ComStubOps.AddRef(pointer);
                 }
             }
-            else if (source is IComWrapper wrapper && wrapper.ComPointer != IntPtr.Zero) {
-                ComPointer = wrapper.ComPointer;
-                ComStubOps.AddRef(ComPointer);
+            else if (source is IComWrapper wrapper) {
+                if (wrapper.ComPointer != IntPtr.Zero) {
+                    ComPointer = wrapper.ComPointer;
+                    ComStubOps.AddRef(ComPointer);
+                }
             }
             else {
                 ComPointer = ComStubOps.GetIDispatch(source);
@@ -102,7 +111,7 @@ namespace UiaAdapter.TemplateSyntax {
         }
         internal string _blockedMessage;
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]
-        private bool _nullVariant;
+        internal bool _nullVariant;
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]
         internal bool _missing;
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]
@@ -113,6 +122,8 @@ namespace UiaAdapter.TemplateSyntax {
         public bool IsMissing => _missing;
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]
         public bool IsCreated => !_missing && ComPointer != IntPtr.Zero;
+        [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+
         public DynamicComTree _DynamicDisplay => new DynamicComTree(this);
         internal virtual ComGeneratedMember[] GetDebuggerProperties() => Array.Empty<ComGeneratedMember>();
         internal virtual object ReadDebuggerProperty(int index) => throw new ArgumentOutOfRangeException(nameof(index));
@@ -263,7 +274,7 @@ namespace UiaAdapter.TemplateSyntax {
         }
 
         public ComProxy(object comInstance) : base(comInstance) {
-            Value = ComPointer == IntPtr.Zero && !(comInstance is IntPtr) && !(comInstance is ComProxy)
+            Value = ComPointer == IntPtr.Zero && !(comInstance is IntPtr) && !(comInstance is ComProxy) && !(comInstance is ComOwnedPointer)
                 ? comInstance
                 : (comInstance as ComProxy)?.Value;
             if (comInstance is ComProxy asComProxy && !string.IsNullOrEmpty(asComProxy._blockedMessage))
@@ -356,7 +367,13 @@ namespace UiaAdapter.TemplateSyntax {
             return res;
         }
 
-        public override string ToString() => _missing ? string.Empty : $"[COM: 0x{ComPointer:X}]";
+        public override string ToString() {
+            if (_missing)
+                return string.Empty;
+            if (Value != null)
+                return Value.ToString() ?? string.Empty;
+            return $"[COM: 0x{ComPointer:X}]";
+        }
 
         public static implicit operator GeometricBounds(ComProxy comProxy) {
             if (comProxy == null || comProxy.IsMissing)
@@ -394,6 +411,20 @@ namespace UiaAdapter.TemplateSyntax {
                 return result;
             }
             return Array.Empty<string>();
+        }
+
+        public static implicit operator double[](ComProxy comProxy) {
+            if (comProxy == null || comProxy.IsMissing)
+                return Array.Empty<double>();
+            if (comProxy.Value is double[] dblArr)
+                return dblArr;
+            if (comProxy.Value is Array arr) {
+                var result = new double[arr.Length];
+                for (int i = 0; i < arr.Length; i++)
+                    result[i] = global::System.Convert.ToDouble(arr.GetValue(i), global::System.Globalization.CultureInfo.InvariantCulture);
+                return result;
+            }
+            return Array.Empty<double>();
         }
 
         public static implicit operator ComProxy(string value) => new ComProxy(value ?? string.Empty);
@@ -457,17 +488,8 @@ namespace UiaAdapter.TemplateSyntax {
             return ComInvoker.InvokeDynamicValue(this, name, ComBehavior.InvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args);
         }
 
-        protected T[] InvokeArray<T>(string name, int knownDispId, params object[] args) {
-            object value = ComInvoker.InvokeDynamicValue(this, name, ComBehavior.InvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args);
-            if (value is T[] typedArray)
-                return typedArray;
-            if (value is Array array) {
-                T[] result = new T[array.Length];
-                for (int index = 0; index < array.Length; index++)
-                    result[index] = (T)array.GetValue(index);
-                return result;
-            }
-            throw new InvalidCastException($"The result of {name} is not an array of type {typeof(T).Name}[].");
+        protected T[] InvokeArray<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] T>(string name, int knownDispId, params object[] args) {
+            return UnwrapOutArray<T>(ComInvoker.InvokeDynamicValue(this, name, ComBehavior.InvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args), name);
         }
 
         protected void Set<TValue>(string name, TValue value, int knownDispId) {
@@ -498,6 +520,87 @@ namespace UiaAdapter.TemplateSyntax {
 
         protected void InvokeVoid(string name, int knownDispId, params object[] args) {
             ComInvoker.InvokeMethod(this, name, ComBehavior.InvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args);
+        }
+
+        protected TValue InvokeValueByRef<TValue>(string name, int knownDispId, object[] args, ushort[] byRefSpecs) where TValue : struct {
+            return ComInvoker.InvokeValueByRef<TValue>(this, name, ComBehavior.InvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args, byRefSpecs);
+        }
+
+        protected TWrapper InvokeWrapperByRef<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TWrapper>(string name, int knownDispId, object[] args, ushort[] byRefSpecs) where TWrapper : class {
+            return ComInvoker.InvokeWrapperByRef<TWrapper>(this, name, ComBehavior.InvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args, byRefSpecs);
+        }
+
+        protected TWrapper InvokeCollectionItemByRef<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TWrapper>(string name, int knownDispId, object[] args, ushort[] byRefSpecs) where TWrapper : class {
+            return ComInvoker.InvokeCollectionItemByRef<TWrapper>(this, name, ComBehavior.InvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args, byRefSpecs);
+        }
+
+        protected string InvokeStringByRef(string name, int knownDispId, object[] args, ushort[] byRefSpecs) {
+            return ComInvoker.InvokeStringByRef(this, name, ComBehavior.InvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args, byRefSpecs);
+        }
+
+        protected object InvokeDynamicValueByRef(string name, int knownDispId, object[] args, ushort[] byRefSpecs) {
+            return ComInvoker.InvokeDynamicValueByRef(this, name, ComBehavior.InvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args, byRefSpecs);
+        }
+
+        protected T[] InvokeArrayByRef<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] T>(string name, int knownDispId, object[] args, ushort[] byRefSpecs) {
+            return UnwrapOutArray<T>(ComInvoker.InvokeDynamicValueByRef(this, name, ComBehavior.InvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args, byRefSpecs), name);
+        }
+
+        protected void InvokeVoidByRef(string name, int knownDispId, object[] args, ushort[] byRefSpecs) {
+            ComInvoker.InvokeMethodByRef(this, name, ComBehavior.InvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args, byRefSpecs);
+        }
+
+        protected object UnwrapOutDynamic(object raw) {
+            if (raw == null)
+                return InheritTracker(Missing());
+            if (raw is ComPointerLease || ComStubOps.IsComObject(raw) || raw is IComWrapper) {
+                var proxy = InheritTracker(ComObjectExtensions.ToComProxy(raw));
+                if (ForceLateInvoke)
+                    proxy.ForceLateInvoke = true;
+                return proxy;
+            }
+            if (raw is ComProxy cp) {
+                InheritTracker(cp);
+                if (ForceLateInvoke)
+                    cp.ForceLateInvoke = true;
+            }
+            return raw;
+        }
+
+        protected string UnwrapOutString(object raw) => raw?.ToString() ?? string.Empty;
+
+        protected TValue UnwrapOutValue<TValue>(object raw, string name) where TValue : struct {
+            return ComInvoker.ResolveValue<TValue>(raw, name);
+        }
+
+        protected T[] UnwrapOutArray<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] T>(object value, string name) {
+            if (value == null || (value is ComProxy cp && cp.IsMissing))
+                return Array.Empty<T>();
+            if (value is T[] typedArray)
+                return typedArray;
+            if (value is Array array) {
+                T[] result = new T[array.Length];
+                for (int index = 0; index < array.Length; index++) {
+                    object element = array.GetValue(index);
+                    if (element is T typedElement) {
+                        result[index] = typedElement;
+                    }
+                    else if (typeof(T) == typeof(ComProxy) || typeof(T) == typeof(object)) {
+                        result[index] = (T)UnwrapOutDynamic(element);
+                    }
+                    else if (element is ComPointerLease || ComStubOps.IsComObject(element) || element is IComWrapper) {
+                        result[index] = InheritTracker((T)ComObjectExtensions.As(typeof(T), element));
+                    }
+                    else if (element is ComProxy elemProxy && elemProxy.IsMissing && !typeof(T).IsValueType) {
+                        result[index] = (T)ComObjectExtensions.As(typeof(T), element);
+                    }
+                    else {
+                        result[index] = (T)element;
+                    }
+                }
+                return result;
+            }
+            throw new InvalidCastException($"The result of {name} is not an array of type {typeof(T).Name}[].");
         }
     }
 
@@ -761,8 +864,6 @@ namespace UiaAdapter.TemplateSyntax {
         internal static object[] CreateGeneratedPropertyNodes(ComProxy target) {
             if (target == null || target.IsMissing || target.ComPointer == IntPtr.Zero)
                 return Array.Empty<object>();
-            if (IsEmptyCollection(target, forceLateInvoke: false, out _))
-                return Array.Empty<object>();
 
             ComGeneratedMember[] members = target.GetDebuggerProperties();
             Array.Sort(members, (left, right) => global::System.StringComparer.OrdinalIgnoreCase.Compare(left.Name, right.Name));
@@ -938,9 +1039,6 @@ namespace UiaAdapter.TemplateSyntax {
                 var target = _tree.Target;
                 if (target == null || target.IsMissing || target.ComPointer == IntPtr.Zero)
                     return Array.Empty<object>();
-
-                if (ComProxyDebugView.IsEmptyCollection(target, forceLateInvoke: true, out int count))
-                    return new object[] { new ComScalarPropertyNode("Count", CollectionDebuggerDisplay.FormatCount(count), "int") };
 
                 try {
                     string[] names = target.GetDebuggerMemberNames();
@@ -1569,12 +1667,9 @@ namespace UiaAdapter.TemplateSyntax {
 
         private static bool IsExpandable(object value) =>
             value != null &&
-            !(value is string) &&
-            !value.GetType().IsPrimitive &&
-            !(value is decimal) &&
-            !(value is DateTime) &&
-            !(value is Guid) &&
-            !(value is Enum);
+            !(value is string or bool or int or double or float or
+                long or decimal or byte or sbyte or short or ushort or
+                uint or ulong or char or IntPtr or UIntPtr or DateTime or Guid or Enum);
 
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]
         public string TypeName {
@@ -1690,6 +1785,11 @@ namespace UiaAdapter.TemplateSyntax {
     }
 
     public static class ComObjectExtensions {
+        internal static bool IsSimpleComValue(object value) => value is
+            string or bool or int or double or float or
+            long or decimal or byte or sbyte or short or ushort or
+            uint or ulong or char or DateTime or Guid or Enum or Array;
+
         public static unsafe bool TryGetComTypeIdentity(object value, out Guid typeLibGuid, out string typeName) {
             typeLibGuid = Guid.Empty;
             typeName = string.Empty;
@@ -1909,6 +2009,25 @@ namespace UiaAdapter.TemplateSyntax {
                 return comStub;
             }
 
+            if (wrapperType == typeof(string)) {
+                if (asComProxy != null) {
+                    if (asComProxy.IsMissing)
+                        return null;
+                    if (asComProxy.Value != null)
+                        return asComProxy.Value.ToString() ?? string.Empty;
+                    return asComProxy.ToString();
+                }
+                return comStub.ToString();
+            }
+
+            if (wrapperType == typeof(string[]) && asComProxy != null) {
+                return (string[])asComProxy;
+            }
+
+            if (wrapperType == typeof(double[]) && asComProxy != null) {
+                return (double[])asComProxy;
+            }
+
             if (comStub is ComPointerLease lease) {
                 try {
                     object result = wrapperType == typeof(ComProxy)
@@ -1934,6 +2053,15 @@ namespace UiaAdapter.TemplateSyntax {
                 if (comStub is IntPtr ptr) {
                     asComProxy = new ComProxy(ptr);
                 }
+                else if (comStub is DBNull || comStub is global::System.Reflection.Missing) {
+                    asComProxy = ComProxy.Missing();
+                }
+                else if (comStub is IComWrapper wrapper) {
+                    asComProxy = new ComProxy(wrapper);
+                }
+                else if (IsSimpleComValue(comStub)) {
+                    asComProxy = new ComProxy(comStub);
+                }
                 else {
                     throw new InvalidCastException($"The input object is neither a ComProxy nor an IComWrapper (type: {comStub.GetType().FullName}).");
                 }
@@ -1951,8 +2079,10 @@ namespace UiaAdapter.TemplateSyntax {
                     if (forceLateInvoke)
                         resultState.ForceLateInvoke = true;
                 }
-                if (result is ComProxy localResult)
+                if (result is ComProxy localResult) {
                     localResult._missing = asComProxy._missing;
+                    localResult._nullVariant = asComProxy._nullVariant;
+                }
                 return result;
             }
             catch (global::System.Exception ex) {
@@ -2007,17 +2137,45 @@ namespace UiaAdapter.TemplateSyntax {
         private static readonly Dictionary<string, Func<object, ComProxy>> _typeRegistry =
             new Dictionary<string, Func<object, ComProxy>>(StringComparer.OrdinalIgnoreCase);
 
+        private static bool TryCreateWrapper(Guid typeLibGuid, string comTypeName, object target, out ComProxy resolved) {
+            resolved = null;
+            if (string.IsNullOrEmpty(comTypeName))
+                return false;
+
+            string baseTypeName = comTypeName.Length > 2 && comTypeName[0] == 'I' && char.IsUpper(comTypeName[1]) && char.IsLetter(comTypeName[1])
+                ? comTypeName.Substring(1)
+                : null;
+
+            if (typeLibGuid != Guid.Empty) {
+                if (_scopedTypeRegistry.TryGetValue((typeLibGuid, comTypeName), out var scopedCreator)) {
+                    resolved = scopedCreator(target);
+                    return true;
+                }
+                if (baseTypeName != null && _scopedTypeRegistry.TryGetValue((typeLibGuid, baseTypeName), out scopedCreator)) {
+                    resolved = scopedCreator(target);
+                    return true;
+                }
+            }
+
+            if (_typeRegistry.TryGetValue(comTypeName, out var creator)) {
+                resolved = creator(target);
+                return true;
+            }
+            if (baseTypeName != null && _typeRegistry.TryGetValue(baseTypeName, out creator)) {
+                resolved = creator(target);
+                return true;
+            }
+
+            return false;
+        }
+
         public static ComProxy Resolve(IntPtr comPointer) {
             if (comPointer == IntPtr.Zero)
                 return ComProxy.Missing();
 
-            if (ComObjectExtensions.TryGetComTypeIdentity(comPointer, out Guid typeLibGuid, out string comTypeName)) {
-                if (typeLibGuid != Guid.Empty && _scopedTypeRegistry.TryGetValue((typeLibGuid, comTypeName), out var scopedCreator)) {
-                    return scopedCreator(comPointer);
-                }
-                if (!string.IsNullOrEmpty(comTypeName) && _typeRegistry.TryGetValue(comTypeName, out var creator)) {
-                    return creator(comPointer);
-                }
+            if (ComObjectExtensions.TryGetComTypeIdentity(comPointer, out Guid typeLibGuid, out string comTypeName) &&
+                TryCreateWrapper(typeLibGuid, comTypeName, comPointer, out ComProxy resolved)) {
+                return resolved;
             }
 
             return new ComProxy(comPointer);
@@ -2034,13 +2192,9 @@ namespace UiaAdapter.TemplateSyntax {
             if (!ComStubOps.IsComObject(target))
                 return new ComProxy(target);
 
-            if (ComObjectExtensions.TryGetComTypeIdentity(target, out Guid typeLibGuid, out string comTypeName)) {
-                if (typeLibGuid != Guid.Empty && _scopedTypeRegistry.TryGetValue((typeLibGuid, comTypeName), out var scopedCreator)) {
-                    return scopedCreator(target);
-                }
-                if (!string.IsNullOrEmpty(comTypeName) && _typeRegistry.TryGetValue(comTypeName, out var creator)) {
-                    return creator(target);
-                }
+            if (ComObjectExtensions.TryGetComTypeIdentity(target, out Guid typeLibGuid, out string comTypeName) &&
+                TryCreateWrapper(typeLibGuid, comTypeName, target, out ComProxy resolved)) {
+                return resolved;
             }
 
             return new ComProxy(target);

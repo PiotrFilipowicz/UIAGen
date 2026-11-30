@@ -129,6 +129,22 @@ internal static class TypeLibDependencyScanner {
                 catch { }
             }
 
+            if (attr.typekind == TYPEKIND.TKIND_DISPATCH && (attr.wTypeFlags & TYPEFLAGS.TYPEFLAG_FDUAL) != 0) {
+                try {
+                    typeInfo.GetRefTypeOfImplType(-1, out int dualHRef);
+                    typeInfo.GetRefTypeInfo(dualHRef, out ITypeInfo dualInfo);
+                    if (dualInfo != null) {
+                        using var dualAttrLease = TypeInfoDescriptor.TypeAttributes(dualInfo);
+                        TYPEATTR dualAttr = Marshal.PtrToStructure<TYPEATTR>(dualAttrLease.Pointer);
+                        for (int implIndex = 0; implIndex < dualAttr.cImplTypes; implIndex++) {
+                            dualInfo.GetRefTypeOfImplType(implIndex, out int baseHRef);
+                            ResolveHRef(dualInfo, baseHRef, current.Guid, discoveredByGuid, usedNamespaces, rootNamespace, queue);
+                        }
+                    }
+                }
+                catch { }
+            }
+
             if (attr.typekind == TYPEKIND.TKIND_ALIAS) {
                 ScanTypeDesc(typeInfo, attr.tdescAlias, current.Guid, discoveredByGuid, usedNamespaces, rootNamespace, queue);
             }

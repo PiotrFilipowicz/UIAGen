@@ -25,6 +25,7 @@ public partial class UiaAdapterWrapper {
         KnownInterfaces.ExceptWith(KnownEnums);
 
         var uniqueTypeInfos = new Dictionary<string, ITypeInfo>(StringComparer.OrdinalIgnoreCase);
+        var creatableCoClasses = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < typeInfoCount; i++) {
             typeLib.GetTypeInfoType(i, out TYPEKIND kind);
             if (kind is TYPEKIND.TKIND_INTERFACE or TYPEKIND.TKIND_DISPATCH or TYPEKIND.TKIND_COCLASS) {
@@ -33,6 +34,13 @@ public partial class UiaAdapterWrapper {
                 if (!string.IsNullOrEmpty(name)) {
                     string baseName = GetBaseName(name);
                     if (!KnownEnums.Contains(baseName)) {
+                        if (kind == TYPEKIND.TKIND_COCLASS) {
+                            using var pCoClassAttrLease = TypeInfoDescriptor.TypeAttributes(typeInfo);
+                            TYPEATTR coClassAttr = Marshal.PtrToStructure<TYPEATTR>(pCoClassAttrLease.Pointer);
+                            if ((coClassAttr.wTypeFlags & TYPEFLAGS.TYPEFLAG_FCANCREATE) != 0 && coClassAttr.guid != Guid.Empty) {
+                                creatableCoClasses.TryAdd(baseName, coClassAttr.guid);
+                            }
+                        }
                         if (baseName.Equals("Objects", StringComparison.OrdinalIgnoreCase)) {
                             using var pObjAttrLease = TypeInfoDescriptor.TypeAttributes(typeInfo);
                             TYPEATTR objAttr = Marshal.PtrToStructure<TYPEATTR>(pObjAttrLease.Pointer);
@@ -91,7 +99,8 @@ public partial class UiaAdapterWrapper {
         WrappersBuilder = CreateSectionBuilder("Wrappers");
         Action<string> appendWrappers = s => AppendLine(s, WrappersBuilder);
         foreach (var (baseName, typeInfo) in uniqueTypeInfos) {
-            GenerateStrongWrapper(baseName, typeInfo, appendWrappers);
+            Guid? coClassClsid = creatableCoClasses.TryGetValue(baseName, out Guid clsid) ? clsid : null;
+            GenerateStrongWrapper(baseName, typeInfo, appendWrappers, coClassClsid);
         }
         if (HasAdobeObjectsModel)
             AppendAdobeObjectsTypes(appendWrappers, uniqueTypeInfos.ContainsKey("Objects"));
@@ -230,11 +239,14 @@ namespace {{targetNamespace}} {
         return seenSignatureMethods.Count >= 6;
     }
 
-    private static bool IsTypeInfoCollection(ITypeInfo typeInfo, TYPEATTR attr) {
+    private static bool IsTypeInfoCollection(ITypeInfo typeInfo, TYPEATTR attr, HashSet<Guid>? visited = null) {
+        visited ??= new HashSet<Guid>();
+        if (attr.guid != Guid.Empty && !visited.Add(attr.guid))
+            return false;
+
         for (int i = 0; i < attr.cFuncs; i++) {
             using var pFuncDescLease = TypeInfoDescriptor.Function(typeInfo, i);
-            nint pFuncDesc = pFuncDescLease.Pointer;
-            FUNCDESC funcDesc = Marshal.PtrToStructure<FUNCDESC>(pFuncDesc);
+            FUNCDESC funcDesc = Marshal.PtrToStructure<FUNCDESC>(pFuncDescLease.Pointer);
             int memid = funcDesc.memid;
 
             if (memid == -4)
@@ -252,8 +264,7 @@ namespace {{targetNamespace}} {
 
         for (int i = 0; i < attr.cVars; i++) {
             using var pVarDescLease = TypeInfoDescriptor.Variable(typeInfo, i);
-            nint pVarDesc = pVarDescLease.Pointer;
-            VARDESC varDesc = Marshal.PtrToStructure<VARDESC>(pVarDesc);
+            VARDESC varDesc = Marshal.PtrToStructure<VARDESC>(pVarDescLease.Pointer);
             int memid = varDesc.memid;
 
             if (memid == -4)
@@ -269,30 +280,46 @@ namespace {{targetNamespace}} {
             }
         }
 
-        for (int i = 0; i < attr.cImplTypes; i++) {
+        ITypeInfo implSource = typeInfo;
+        TYPEATTR implSourceAttr = attr;
+        TypeInfoDescriptor? dualAttrLease = null;
+        if (attr.typekind == TYPEKIND.TKIND_DISPATCH && (attr.wTypeFlags & TYPEFLAGS.TYPEFLAG_FDUAL) != 0) {
             try {
-                typeInfo.GetRefTypeOfImplType(i, out int hRef);
-                typeInfo.GetRefTypeInfo(hRef, out ITypeInfo implInfo);
-                if (implInfo != null) {
-                    try {
-                        using var pImplAttrLease = TypeInfoDescriptor.TypeAttributes(implInfo);
-                        nint pImplAttr = pImplAttrLease.Pointer;
-                        TYPEATTR implAttr = Marshal.PtrToStructure<TYPEATTR>(pImplAttr);
-                        bool isCol = IsTypeInfoCollection(implInfo, implAttr);
-                        if (isCol)
-                            return true;
-                    }
-                    finally {
-                        Marshal.ReleaseComObject(implInfo);
-                    }
+                typeInfo.GetRefTypeOfImplType(-1, out int dualHRef);
+                typeInfo.GetRefTypeInfo(dualHRef, out ITypeInfo dualInfo);
+                if (dualInfo != null) {
+                    dualAttrLease = TypeInfoDescriptor.TypeAttributes(dualInfo);
+                    implSource = dualInfo;
+                    implSourceAttr = Marshal.PtrToStructure<TYPEATTR>(dualAttrLease.Pointer);
                 }
             }
             catch { }
         }
 
+        using (dualAttrLease) {
+            for (int i = 0; i < implSourceAttr.cImplTypes; i++) {
+                try {
+                    if (implSourceAttr.typekind == TYPEKIND.TKIND_COCLASS) {
+                        implSource.GetImplTypeFlags(i, out IMPLTYPEFLAGS implFlags);
+                        if ((implFlags & IMPLTYPEFLAGS.IMPLTYPEFLAG_FSOURCE) != 0)
+                            continue;
+                    }
+
+                    implSource.GetRefTypeOfImplType(i, out int hRef);
+                    implSource.GetRefTypeInfo(hRef, out ITypeInfo implInfo);
+                    if (implInfo != null) {
+                        using var pImplAttrLease = TypeInfoDescriptor.TypeAttributes(implInfo);
+                        TYPEATTR implAttr = Marshal.PtrToStructure<TYPEATTR>(pImplAttrLease.Pointer);
+                        if (IsTypeInfoCollection(implInfo, implAttr, visited))
+                            return true;
+                    }
+                }
+                catch { }
+            }
+        }
+
         return false;
     }
-
     private string? GetSingularCandidate(string collectionName) {
         string baseCol = GetBaseName(collectionName);
 
@@ -305,6 +332,10 @@ namespace {{targetNamespace}} {
                             KnownInterfaces.Contains(candidate) ||
                             KnownInterfaces.Contains(GetBaseName(candidate))) {
                             return candidate;
+                        }
+                        if (KnownExternalInterfaceQualifiedNames.TryGetValue(candidate, out string? qualifiedExternal) ||
+                            KnownExternalInterfaceQualifiedNames.TryGetValue(GetBaseName(candidate), out qualifiedExternal)) {
+                            return qualifiedExternal;
                         }
                     }
                 }

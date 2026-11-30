@@ -78,6 +78,7 @@ internal static class Program {
         bool showVersion = false;
         bool modeAll = false;
         bool modeMso = false;
+        bool modeMsoAll = false;
         bool modeAdobe = false;
         bool modeAcad = false;
         bool listOnly = false;
@@ -111,6 +112,9 @@ internal static class Program {
             }
             else if (lower is "-mso" or "--mso") {
                 modeMso = true;
+            }
+            else if (lower is "-msoall" or "--msoall") {
+                modeMsoAll = true;
             }
             else if (lower is "-adobe" or "--adobe") {
                 modeAdobe = true;
@@ -211,6 +215,52 @@ internal static class Program {
         }
 
         // 6. Execute -acad mode (filtered registry discovery combined into one adapter)
+        if (modeMsoAll) {
+            posIndex = 0;
+            string? msoOutputFolder = null;
+            if (posIndex < positional.Count) {
+                msoOutputFolder = Path.GetFullPath(positional[posIndex++]);
+            }
+            else if (!listOnly) {
+                PrintCliUsage("Error: Missing outputFolder argument.");
+                Environment.ExitCode = 2;
+                return;
+            }
+
+            string msoAdapterName = "MSOfficeAdapter";
+            if (posIndex < positional.Count) {
+                msoAdapterName = positional[posIndex++];
+            }
+
+            if (posIndex < positional.Count) {
+                PrintCliUsage($"Error: Unexpected positional argument '{positional[posIndex]}'.");
+                Environment.ExitCode = 2;
+                return;
+            }
+
+            string[] acadFilters = [
+                $@"{programFiles}\Microsoft Office",
+                $@"{programFilesX86}\Microsoft Office",
+                $@"{programFiles}\Common Files\Microsoft Shared",
+                $@"{programFilesX86}\Common Files\Microsoft Shared"
+            ];
+
+            if (!GenerateAllAdapters(
+                msoOutputFolder,
+                combinedAdapterName: msoAdapterName,
+                folderFilters: acadFilters,
+                listOnly: listOnly,
+                compile: compile)) {
+                Environment.ExitCode = 1;
+                return;
+            }
+
+            if (!listOnly) {
+                Console.WriteLine($"Adapter generated successfully: {msoAdapterName} in {msoOutputFolder}");
+            }
+            return;
+        }
+
         if (modeAcad) {
             posIndex = 0;
             string? acadOutputFolder = null;
