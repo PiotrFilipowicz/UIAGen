@@ -150,6 +150,35 @@ Even without checkpoints, `app.Quit()` clears the LIFO `Tracker` so `MSACCESS.EX
 
 ---
 
+## Ending COM `VARIANT` Guesswork: Domain-Typed Arguments & Safe Marshaling
+
+Legacy Type Libraries (`.tlb`) were designed in the 1990s for dynamic scripting languages (VBA, VBScript, Visual LISP). Because COM Automation only allows `[optional]` parameters without a constant default value to be omitted via `VARIANT` (`VT_ERROR` / `DISP_E_PARAMNOTFOUND`), massive APIs like AutoCAD erase thousands of strongly typed parameters—points, matrices, filter arrays, and entity lists—into generic `VARIANT` envelopes.
+
+As a result, legacy `tlbimp.exe` PIAs force C# developers to read 25-year-old `.chm` docs just to guess whether `object Point1`, `object FilterType`, or `out object MinPoint` expects `double[]`, `short[]`, `double[,]`, `object[]`, or `Type.Missing`. Worse still, passing `null` (`= default`) in C# marshals as `VT_EMPTY` rather than `DISP_E_PARAMNOTFOUND`, triggering cryptic `E_INVALIDARG` (`0x80070057`) failures at runtime.
+
+**UIAGen restores the missing type contract at code-generation time:**
+
+* **Idiomatic Collections In, Concrete Arrays Out:** Application-aware argument overrides transform opaque `object` signatures into self-documenting C# contracts—accepting `ICollection<double>`, `ICollection<short>`, `IReadOnlyCollection<object>`, `double[,]`, `bool?`, and `string` on input, while returning concrete `double[]`, `short[]`, `string[]`, or `object[]` arrays on output and `out` parameters.
+* **Per-Server `SAFEARRAY` Precision:** Different COM servers expect different native array layouts—for example, PowerPoint expects `SAFEARRAY(BSTR)` for `string[]`, whereas AutoCAD's `SelectionSet.Select` strictly rejects `SAFEARRAY(BSTR)` in `FilterData` unless packaged as `SAFEARRAY(VT_VARIANT)`. UIA encodes these per-application marshaling rules directly into the generated adapter, so callers pass standard C# collections without memorizing COM quirks.
+* **True Optionality (`null` vs. Empty Array):** Omitted optional parameters (`null`, `Nullable<T>`, or `Missing<T>`) are automatically translated to `DISP_E_PARAMNOTFOUND` (`Type.Missing`), while explicit `Array.Empty<T>()` values still marshal as real empty `SAFEARRAY`s.
+
+```csharp
+// ❌ PIA: "object" everywhere, manual Type.Missing, trial-and-error array types, and blind out casts
+selectionSet.Select(
+    AcSelect.acSelectionSetAll,
+    Type.Missing, Type.Missing,
+    new short[] { 0 },
+    new object[] { "CIRCLE" });
+entity.GetBoundingBox(out object minObj, out object maxObj);
+var minPt = (double[])minObj;
+
+// ✅ UIA: Self-documenting IntelliSense, zero Type.Missing noise, and strongly typed out arrays
+selectionSet.Select(
+    AcSelect.acSelectionSetAll,
+    FilterType: new short[] { 0 },
+    FilterData: new[] { "CIRCLE" });
+entity.GetBoundingBox(out double[] minPt, out double[] maxPt);
+
 ## Performance Benchmarks: Out-of-Process UIA vs. Early-Bound PIA
 
 A common assumption is that early-bound PIA vtable calls must always outperform `IDispatch::Invoke`. In **out-of-process COM** (Access, Excel, Outlook, PowerPoint, Word), BenchmarkDotNet measurements across equivalent real-world workloads show the opposite in call-intensive loops:

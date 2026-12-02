@@ -234,15 +234,7 @@ internal static class TlbResolver {
             return false;
         }
 
-        internal static bool TryGetFromRegistry(
-            RegistryKey root,
-            RegistryView view,
-            Guid typeLibGuid,
-            string?[] preferredVersions,
-            Func<string, bool>? pathFilter,
-            Action<string>? reportSkip,
-            out ResolvedTypeLibInfo info) {
-
+        internal static bool TryGetFromRegistry(RegistryKey root, RegistryView view, Guid typeLibGuid, string?[] preferredVersions, Func<string, bool>? pathFilter, Action<string>? reportSkip, out ResolvedTypeLibInfo info) {
             info = default;
             string viewLabel = view == RegistryView.Registry32 && Environment.Is64BitOperatingSystem ? " (32-bit)" : string.Empty;
             try {
@@ -295,6 +287,14 @@ internal static class TlbResolver {
     }
 
     public static class Finder {
+        public static string? GetTypeLibName(ITypeInfo typeInfo) {
+            typeInfo.GetContainingTypeLib(out ITypeLib typeLib, out _);
+            if (typeLib is null)
+                return null;
+            typeLib.GetDocumentation(-1, out string libName, out _, out _, out _);
+            return libName;
+        }
+
         public static ITypeLib? TypeLibFromName(string name) {
             ArgumentException.ThrowIfNullOrWhiteSpace(name);
             ITypeLib? library = TypeLibFromProgId(name);
@@ -351,12 +351,7 @@ internal static class TlbResolver {
         public static ITypeLib? TypeLibFromProgId(string progId) =>
             TryResolveFromProgId(progId, out ResolvedTypeLibInfo info) ? info.TypeLib : null;
 
-        public static bool TryResolveFromProgId(
-            string progId,
-            out ResolvedTypeLibInfo info,
-            Func<string, bool>? pathFilter = null,
-            Action<string>? reportSkip = null) {
-
+        public static bool TryResolveFromProgId(string progId, out ResolvedTypeLibInfo info, Func<string, bool>? pathFilter = null, Action<string>? reportSkip = null) {
             info = default;
             try {
                 using var progKey = Registry.ClassesRoot.OpenSubKey($@"{progId}\CLSID");
