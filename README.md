@@ -131,9 +131,9 @@ ws.BeginTrans();
 var rs = db.OpenRecordset("BenchItems");
 
 var tracker = app.ComBehavior!.Tracker;
+int cp = tracker.GetCheckPoint();
 for (int i = 0; i < 1000; i++)
 {
-    int cp = tracker.GetCheckPoint();
     rs.AddNew();
     rs.Fields["Label"].Value = $"Row {i}";
     rs.Update();
@@ -156,10 +156,10 @@ Legacy Type Libraries (`.tlb`) were designed in the 1990s for dynamic scripting 
 
 As a result, legacy `tlbimp.exe` PIAs force C# developers to read 25-year-old `.chm` docs just to guess whether `object Point1`, `object FilterType`, or `out object MinPoint` expects `double[]`, `short[]`, `double[,]`, `object[]`, or `Type.Missing`. Worse still, passing `null` (`= default`) in C# marshals as `VT_EMPTY` rather than `DISP_E_PARAMNOTFOUND`, triggering cryptic `E_INVALIDARG` (`0x80070057`) failures at runtime.
 
-**UIAGen restores the missing type contract at code-generation time:**
+**Where type information is available, UIAGen adds strongly typed mappings for selected methods at code-generation time:**
 
-* **Idiomatic Collections In, Concrete Arrays Out:** Application-aware argument overrides transform opaque `object` signatures into self-documenting C# contracts—accepting `ICollection<double>`, `ICollection<short>`, `IReadOnlyCollection<object>`, `double[,]`, `bool?`, and `string` on input, while returning concrete `double[]`, `short[]`, `string[]`, or `object[]` arrays on output and `out` parameters.
-* **Per-Server `SAFEARRAY` Precision:** Different COM servers expect different native array layouts—for example, PowerPoint expects `SAFEARRAY(BSTR)` for `string[]`, whereas AutoCAD's `SelectionSet.Select` strictly rejects `SAFEARRAY(BSTR)` in `FilterData` unless packaged as `SAFEARRAY(VT_VARIANT)`. UIA encodes these per-application marshaling rules directly into the generated adapter, so callers pass standard C# collections without memorizing COM quirks.
+* **Idiomatic Collections In, Concrete Arrays Out (for Mapped Methods):** For selected methods in supported object models (such as Microsoft Office, AutoCAD, Adobe, and MSForms), built-in argument overrides map opaque `object` / `VARIANT` parameters to concrete C# contracts—accepting `ICollection<double>`, `ICollection<short>`, `IReadOnlyCollection<object>`, `double[,]`, `bool?`, `string`, or enums on input, and returning concrete `double[]`, `short[]`, `string[]`, or `object[]` arrays where specified. Methods without explicit overrides retain `object` signatures.
+* **Per-Server `SAFEARRAY` Precision:** Different COM servers expect different native array layouts—for example, PowerPoint expects `SAFEARRAY(BSTR)` for `string[]`, whereas AutoCAD's `SelectionSet.Select` strictly rejects `SAFEARRAY(BSTR)` in `FilterData` unless packaged as `SAFEARRAY(VT_VARIANT)`. UIA encodes these known per-application marshaling rules into the generated adapter, so callers pass standard C# collections for mapped methods without memorizing COM quirks.
 * **True Optionality (`null` vs. Empty Array):** Omitted optional parameters (`null`, `Nullable<T>`, or `Missing<T>`) are automatically translated to `DISP_E_PARAMNOTFOUND` (`Type.Missing`), while explicit `Array.Empty<T>()` values still marshal as real empty `SAFEARRAY`s.
 
 ```csharp
@@ -178,6 +178,7 @@ selectionSet.Select(
     FilterType: new short[] { 0 },
     FilterData: new[] { "CIRCLE" });
 entity.GetBoundingBox(out double[] minPt, out double[] maxPt);
+```
 
 ## Performance Benchmarks: Out-of-Process UIA vs. Early-Bound PIA
 

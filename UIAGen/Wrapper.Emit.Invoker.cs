@@ -24,12 +24,11 @@ public partial class UiaAdapterWrapper {
         "FirstItem",
         "LastItem",
         "MiddleItem",
-        "PreviousItem",
-        "NextItem",
-
-        "ItemByID",
-        "ItemByRange",
-        "AnyItem"
+        "AnyItem",
+        //"PreviousItem",
+        //"NextItem",
+        //"ItemByID",
+        //"ItemByRange",
     ];
 
     //internal void AppendComInvoker(Action<string> append) =>

@@ -186,6 +186,7 @@ internal readonly string RootNamespace;
 internal readonly Guid TypeLibGuid;
 private readonly bool _emitInfrastructure;
 private readonly ITypeLib typeLib;
+private readonly TypeNameResolver _typeNameResolver;
 
 internal StringBuilder InfrastructureBuilder { get; private set; } = new();
 internal StringBuilder EnumsBuilder { get; private set; } = new();
@@ -203,6 +204,8 @@ internal UiaAdapterWrapper(
     this._emitInfrastructure = emitInfrastructure;
     this.typeLib = typeLib;
     this.TypeLibGuid = TypeInfoDescriptor.LibraryAttributes(typeLib).guid;
+    this._typeNameResolver = new TypeNameResolver(AdapterClassName, KnownInterfaces, KnownEnums,
+        KnownExternalInterfaces, KnownExternalEnums);
 
     if (externalLibs != null) {
         foreach (var kvp in externalLibs) {

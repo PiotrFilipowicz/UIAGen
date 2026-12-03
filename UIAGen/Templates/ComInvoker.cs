@@ -80,7 +80,8 @@ namespace UiaAdapter.TemplateSyntax {
         Method = 1,
         PropertyGet = 2,
         PropertyPut = 4,
-        PropertyPutRef = 8
+        PropertyPutRef = 8,
+        PropertyGetOnly = 16
     }
 
     internal enum ComInvocationPath {
@@ -226,6 +227,15 @@ namespace UiaAdapter.TemplateSyntax {
             }
 
             return new ComOwnedPointer(pUnk);
+        }
+
+        internal static ComOwnedPointer CreateInstance(Guid clsid, string progId, bool useProgId = true) {
+            if (useProgId && !string.IsNullOrWhiteSpace(progId)) {
+                if (ComStubOps.CLSIDFromProgID(progId, out Guid resolvedClsid) >= 0 && resolvedClsid != Guid.Empty)
+                    return CreateInstance(resolvedClsid);
+                throw new global::System.InvalidOperationException($"No registered COM server found for '{progId}'.");
+            }
+            return CreateInstance(clsid);
         }
 
         public static global::UiaAdapter.ComRuntime.ComPointerLease CreateFromProgID(string progId) {
@@ -564,7 +574,7 @@ namespace UiaAdapter.TemplateSyntax {
                     }
                 }
 
-                try { return ComStubOps.VariantToObject<ComProxy>(pVarResult); }
+                try { return global::UiaAdapter.ComRuntime.VariantCodec.Decode<ComProxy>(pVarResult); }
                 finally { ComStubOps.VariantClear((IntPtr)pVarResult); }
             }
             finally {
@@ -593,22 +603,13 @@ namespace UiaAdapter.TemplateSyntax {
                 bool usedKnownDispId = SelectInvocationDispId(pDispatch, comObj, name, invokeMode, knownDispId, forceLateInvoke, tKey, out int dispId, out uint lcid);
 
                 bool isPut = invokeKind == ComInvokeKind.PropertyPut || invokeKind == ComInvokeKind.PropertyPutRef;
-                ushort flags;
-                switch (invokeKind) {
-                    case ComInvokeKind.Method:
-                    case ComInvokeKind.PropertyGet:
-                        flags = 3;
-                        break;
-                    case ComInvokeKind.PropertyPut:
-                        flags = 4;
-                        break;
-                    case ComInvokeKind.PropertyPutRef:
-                        flags = 8;
-                        break;
-                    default:
-                        flags = 3;
-                        break;
-                }
+                ushort flags = invokeKind switch {
+                    ComInvokeKind.Method or ComInvokeKind.PropertyGet => 3,
+                    ComInvokeKind.PropertyGetOnly => 2,
+                    ComInvokeKind.PropertyPut => 4,
+                    ComInvokeKind.PropertyPutRef => 8,
+                    _ => throw new ArgumentOutOfRangeException(nameof(invokeKind), invokeKind, null)
+                };
 
                 if (!isPut && rawCount > 0) {
                     if (args != null) {
@@ -662,13 +663,13 @@ namespace UiaAdapter.TemplateSyntax {
                             bool isRefInput = (byRefSpec & 0x8000) != 0;
                             ushort wireVt = (ushort)(byRefSpec & 0x7FFF);
                             object unwrappedInput = isRefInput ? ComProxy.Unwrap(sourceArg) : null;
-                            ComStubOps.InitByRefBuffer(wireVt, isRefInput, unwrappedInput, buf, variantSize);
+                            global::UiaAdapter.ComRuntime.VariantCodec.InitializeByRef(wireVt, isRefInput, unwrappedInput, buf, variantSize);
                             *(ushort*)slot = wireVt;
                             *(IntPtr*)(slot + 8) = (IntPtr)buf;
                         }
                         else {
                             object val = isPut ? ComProxy.Unwrap(sourceArg) : ComProxy.UnwrapForMethod(sourceArg);
-                            ComStubOps.ObjectToVariant(val, slot);
+                            global::UiaAdapter.ComRuntime.VariantCodec.Encode(val, slot);
                         }
                     }
 
@@ -734,7 +735,7 @@ namespace UiaAdapter.TemplateSyntax {
                         for (int argIndex = 0; argIndex < argCount; argIndex++) {
                             ushort byRefSpec = argIndex < byRefSpecs.Length ? byRefSpecs[argIndex] : (ushort)0;
                             if ((byRefSpec & 0x4000) != 0) {
-                                args[argIndex] = ComStubOps.ReadByRefBuffer<ComProxy>(
+                                args[argIndex] = global::UiaAdapter.ComRuntime.VariantCodec.ReadByRef<ComProxy>(
                                     (ushort)(byRefSpec & 0x7FFF),
                                     pByRefPool + (argIndex * variantSize),
                                     pTempArrayVar);
@@ -742,7 +743,7 @@ namespace UiaAdapter.TemplateSyntax {
                         }
                     }
 
-                    try { return ComStubOps.VariantToObject<ComProxy>(pVarResult); }
+                    try { return global::UiaAdapter.ComRuntime.VariantCodec.Decode<ComProxy>(pVarResult); }
                     finally { ComStubOps.VariantClear((IntPtr)pVarResult); }
                 }
                 finally {
@@ -750,7 +751,7 @@ namespace UiaAdapter.TemplateSyntax {
                         for (int argIndex = 0; argIndex < argCount; argIndex++) {
                             ushort byRefSpec = argIndex < byRefSpecs.Length ? byRefSpecs[argIndex] : (ushort)0;
                             if ((byRefSpec & 0x4000) != 0) {
-                                ComStubOps.ClearByRefBuffer((ushort)(byRefSpec & 0x7FFF), pByRefPool + (argIndex * variantSize));
+                                global::UiaAdapter.ComRuntime.VariantCodec.ClearByRef((ushort)(byRefSpec & 0x7FFF), pByRefPool + (argIndex * variantSize));
                             }
                         }
                     }
@@ -853,6 +854,24 @@ namespace UiaAdapter.TemplateSyntax {
         public static TWrapper InvokeCollectionItem<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TWrapper>(object comObj, string name, InvokeMode invokeMode, bool forceLateInvoke, int knownDispId, string typeKey, object[] args) where TWrapper : class {
             try {
                 return InvokeWrapper<TWrapper>(comObj, name, invokeMode, forceLateInvoke, knownDispId, typeKey, args);
+            }
+            catch (global::System.Runtime.InteropServices.COMException exception) when (
+                MissingConfig.ReturnMissingForMissingCollectionItem && MissingConfig.MissingCollectionItemHResults.Contains(exception.HResult)) {
+                return ApplyInvocationContext(ComProxy.Missing<TWrapper>(), comObj, forceLateInvoke);
+            }
+        }
+
+        public static TWrapper InvokeCollectionProperty<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TWrapper>(
+            object comObj, string name, InvokeMode invokeMode, bool forceLateInvoke, int knownDispId, string typeKey, object[] args) where TWrapper : class {
+            try {
+                if (TryGetBlockedMessage(comObj, out string message))
+                    return ComProxy.CreateBlocked<TWrapper>(message);
+                return ApplyInvocationContext(
+                    ResolveWrapper<TWrapper>(
+                        DirectInvoke(comObj, name, invokeMode, forceLateInvoke, knownDispId, ComInvokeKind.Method, typeKey, args),
+                        name),
+                    comObj,
+                    forceLateInvoke);
             }
             catch (global::System.Runtime.InteropServices.COMException exception) when (
                 MissingConfig.ReturnMissingForMissingCollectionItem && MissingConfig.MissingCollectionItemHResults.Contains(exception.HResult)) {

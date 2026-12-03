@@ -14,33 +14,32 @@ using System.Collections.Generic;
 
 namespace UiaAdapter;
 
-public partial class UiaAdapterWrapper {
-    private sealed record IndexerModel(bool HasGet, bool HasSet, bool HasSetPut, bool HasSetRef, int ParameterCount,
-        string RawType, string WrapperType);
+internal sealed record IndexerModel(bool HasGet, bool HasSet, bool HasSetPut, bool HasSetRef, int ParameterCount,
+    string RawType, string WrapperType);
 
-    private sealed record MemberModel(Dictionary<string, PropModel> Properties,
-        List<FuncModel> Methods, IndexerModel Indexer);
+internal sealed record MemberModel(Dictionary<string, PropModel> Properties,
+    List<FuncModel> Methods, IndexerModel Indexer);
 
-    private class PropModel {
-        public string Name { get; set; } = "";
-        public int DispId { get; set; }
-        public string RawType { get; set; } = "";
-        public string RawSetType { get; set; } = "";
-        public bool HasGet { get; set; }
-        public bool HasSet { get; set; }
-        public bool HasSetPut { get; set; }
-        public bool IsSetRef { get; set; }
-    }
+internal sealed class PropModel {
+    internal string Name { get; set; } = "";
+    internal int DispId { get; set; }
+    internal string RawType { get; set; } = "";
+    internal string RawSetType { get; set; } = "";
+    internal bool HasGet { get; set; }
+    internal bool HasSet { get; set; }
+    internal bool HasSetPut { get; set; }
+    internal bool IsSetRef { get; set; }
+}
 
-    private enum ParamDirection {In, Out, Ref}
+internal enum ParamDirection { In, Out, Ref }
 
-    private sealed record ParamModel(string Name, string RawType, bool IsOptional, bool HasDefault, object? DefaultValue, string? FirstEnumMember, bool IsInterface,
-        ParamDirection Direction = ParamDirection.In, ushort NativeByRefVt = 0);
+internal sealed record ParamModel(string Name, string RawType, bool IsOptional, bool HasDefault,
+    object? DefaultValue, string? FirstEnumMember, bool IsInterface,
+    ParamDirection Direction = ParamDirection.In, ushort NativeByRefVt = 0);
 
-    private class FuncModel {
-        public string Name { get; set; } = "";
-        public int DispId { get; set; }
-        public string RawReturnType { get; set; } = "void";
-        public List<ParamModel> Params { get; set; } = new();
-    }
+internal sealed class FuncModel {
+    internal string Name { get; set; } = "";
+    internal int DispId { get; set; }
+    internal string RawReturnType { get; set; } = "void";
+    internal List<ParamModel> Params { get; set; } = new();
 }

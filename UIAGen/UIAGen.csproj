@@ -14,7 +14,7 @@
 		<PackAsTool>true</PackAsTool>
 		<ToolCommandName>uiagen</ToolCommandName>
 		<PackageId>UIAGen</PackageId>
-		<Version>1.0.5</Version>
+		<Version>1.0.6</Version>
 		<Authors>Piotr Filipowicz</Authors>
 		<Title>UIAGen - Native AOT COM Interop Code Generator (Zero-PIA tlbimp Replacement)</Title>
 		<Description>Build-time Windows COM Type Library (TLB) code generator and modern tlbimp.exe replacement for .NET 8/9/10/11 and .NET Standard 2.0 (.NET Framework 4.8). Generates statically typed, Native AOT-compatible C# adapters with full IntelliSense, Visual Studio debugger views, and deterministic LIFO COM reference cleanup—eliminating Primary Interop Assemblies (PIA), GAC versioning hell, C# dynamic overhead, and zombie out-of-process COM servers for AutoCAD, BricsCAD, Microsoft Office, and Adobe Creative Cloud
@@ -48,9 +48,7 @@
 
 		<MakeDir Directories="$(ReleaseZipDir)" />
 		<Delete Files="$(ReleaseZipFile)" Condition="Exists('$(ReleaseZipFile)')" />
-		<Copy SourceFiles="$(MSBuildProjectDirectory)\..\README.md;$(MSBuildProjectDirectory)\..\LICENSE;$(MSBuildProjectDirectory)\..\EXCEPTION"
-			  DestinationFolder="$(PublishDir)"
-			  SkipUnchangedFiles="true" />
+		<Copy SourceFiles="$(MSBuildProjectDirectory)\..\README.md;$(MSBuildProjectDirectory)\..\LICENSE;$(MSBuildProjectDirectory)\..\EXCEPTION" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
 		<ZipDirectory SourceDirectory="$(PublishDir)" DestinationFile="$(ReleaseZipFile)" Overwrite="true" />
 		<Message Text="Created release archive: $(ReleaseZipFile)" Importance="high" />
 	</Target>

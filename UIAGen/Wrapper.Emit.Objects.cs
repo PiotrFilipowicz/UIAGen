@@ -100,17 +100,16 @@ public static partial class ComProxyFactory {
     }
 
     private const string AdobeObjectsMembers = /*lang=c#*/ """
-    
+
     public override int Count => GetValue<int>(nameof(Count), 1668183141);
-    public virtual void Add(object @object, object index = default) => InvokeVoid("Add", 1668441452, @object, index);
-    public ComProxy FirstItem() => InvokeCollectionItem<ComProxy>("FirstItem", 1718186611);
-    public ComProxy LastItem() => InvokeCollectionItem<ComProxy>("LastItem", 1818325876);
-    public ComProxy MiddleItem() => InvokeCollectionItem<ComProxy>("MiddleItem", 1835623524);
+    public ComProxy FirstItem() => InvokeCollectionProperty<ComProxy>("FirstItem", 1718186611);
+    public ComProxy LastItem() => InvokeCollectionProperty<ComProxy>("LastItem", 1818325876);
+    public ComProxy MiddleItem() => InvokeCollectionProperty<ComProxy>("MiddleItem", 1835623524);
     public ComProxy PreviousItem(object fromHere) => InvokeCollectionItem<ComProxy>("PreviousItem", 1886545270, fromHere);
     public ComProxy NextItem(object fromHere) => InvokeCollectionItem<ComProxy>("NextItem", 1852143732, fromHere);
     public ComProxy ItemByID(int id) => InvokeCollectionItem<ComProxy>("ItemByID", 1115244868, id);
     public Objects ItemByRange(object from, object to) => InvokeWrapper<Objects>("ItemByRange", 1918987879, from, to);
-    public ComProxy AnyItem() => InvokeCollectionItem<ComProxy>("AnyItem", 1634629920);
+    public ComProxy AnyItem() => InvokeCollectionProperty<ComProxy>("AnyItem", 1634629920);
     public void Remove(int index) => InvokeVoid("Remove", 1382370678, index);
     
     """;
@@ -141,12 +140,12 @@ public class Objects<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.
     public Objects(object comInstance) : base(comInstance) { }
     {{typedMembers}}
     public new TItem ItemByID(int id) => InvokeCollectionItem<TItem>("ItemByID", 1115244868, id);
-    public new TItem FirstItem() => InvokeCollectionItem<TItem>("FirstItem", 1718186611);
-    public new TItem LastItem() => InvokeCollectionItem<TItem>("LastItem", 1818325876);
-    public new TItem MiddleItem() => InvokeCollectionItem<TItem>("MiddleItem", 1835623524);
+    public new TItem FirstItem() => InvokeCollectionProperty<TItem>("FirstItem", 1718186611);
+    public new TItem LastItem() => InvokeCollectionProperty<TItem>("LastItem", 1818325876);
+    public new TItem MiddleItem() => InvokeCollectionProperty<TItem>("MiddleItem", 1835623524);
     public new TItem PreviousItem(object fromHere) => InvokeCollectionItem<TItem>("PreviousItem", 1886545270, fromHere);
     public new TItem NextItem(object fromHere) => InvokeCollectionItem<TItem>("NextItem", 1852143732, fromHere);
-    public new TItem AnyItem() => InvokeCollectionItem<TItem>("AnyItem", 1634629920);
+    public new TItem AnyItem() => InvokeCollectionProperty<TItem>("AnyItem", 1634629920);
 }
 """);
     }

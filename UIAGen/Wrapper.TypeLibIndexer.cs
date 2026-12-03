@@ -10,6 +10,7 @@
 // </security>
 //------------------------------------------------------------------------------
 
+using Microsoft.Win32;
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
@@ -100,7 +101,8 @@ public partial class UiaAdapterWrapper {
         Action<string> appendWrappers = s => AppendLine(s, WrappersBuilder);
         foreach (var (baseName, typeInfo) in uniqueTypeInfos) {
             Guid? coClassClsid = creatableCoClasses.TryGetValue(baseName, out Guid clsid) ? clsid : null;
-            GenerateStrongWrapper(baseName, typeInfo, appendWrappers, coClassClsid);
+            string? coClassProgId = coClassClsid.HasValue ? TryGetProgIdFromClsid(coClassClsid.Value) : null;
+            GenerateStrongWrapper(baseName, typeInfo, appendWrappers, coClassClsid, coClassProgId);
         }
         if (HasAdobeObjectsModel)
             AppendAdobeObjectsTypes(appendWrappers, uniqueTypeInfos.ContainsKey("Objects"));
@@ -320,6 +322,7 @@ namespace {{targetNamespace}} {
 
         return false;
     }
+    
     private string? GetSingularCandidate(string collectionName) {
         string baseCol = GetBaseName(collectionName);
 
@@ -443,6 +446,31 @@ namespace {{targetNamespace}} {
                 return candidate;
         }
 
+        return null;
+    }
+
+    private static string? TryGetProgIdFromClsid(Guid clsid) {
+        if (clsid == Guid.Empty)
+            return null;
+        string clsidSubKey = $@"CLSID\{clsid:B}";
+        RegistryView[] views = Environment.Is64BitOperatingSystem
+            ? [RegistryView.Registry64, RegistryView.Registry32]
+            : [RegistryView.Registry32];
+        foreach (RegistryView view in views) {
+            try {
+                using RegistryKey root = RegistryKey.OpenBaseKey(RegistryHive.ClassesRoot, view);
+                using RegistryKey? clsidKey = root.OpenSubKey(clsidSubKey);
+                if (clsidKey == null)
+                    continue;
+                string? versionIndependent = clsidKey.OpenSubKey("VersionIndependentProgID")?.GetValue("") as string;
+                if (!string.IsNullOrWhiteSpace(versionIndependent))
+                    return versionIndependent.Trim();
+                string? progId = clsidKey.OpenSubKey("ProgID")?.GetValue("") as string;
+                if (!string.IsNullOrWhiteSpace(progId))
+                    return progId.Trim();
+            }
+            catch { }
+        }
         return null;
     }
 }

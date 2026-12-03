@@ -49,7 +49,6 @@ public partial class UiaAdapterWrapper {
     private static readonly object _objectParamLogLock = new();
     private static readonly HashSet<string> _loggedObjectParamMethods = new(StringComparer.Ordinal);
     private static readonly List<string> _orderedObjectParamMethods = new();
-    private static string? _initializedObjectParamLogPath;
 
     private sealed record AdobeObjectsMemberSignatures(
         HashSet<string> PropertyNames,
@@ -67,7 +66,7 @@ public partial class UiaAdapterWrapper {
     bool IsTypedCollection(CollectionType collectionType) => collectionType == CollectionType.typed || collectionType == CollectionType.typedAdobe;
     bool IsAdobeCollection(CollectionType collectionType) => collectionType == CollectionType.rawAdobe || collectionType == CollectionType.typedAdobe;
 
-    internal void GenerateStrongWrapper(string baseName, ITypeInfo typeInfo, Action<string> AppendLine, Guid? coClassClsid = null) {
+    internal void GenerateStrongWrapper(string baseName, ITypeInfo typeInfo, Action<string> AppendLine, Guid? coClassClsid = null, string? coClassProgId = null) {
         string? currentTypeLibName = TlbResolver.Finder.GetTypeLibName(typeInfo);
         using var pAttrLease = TypeInfoDescriptor.TypeAttributes(typeInfo);
         nint pAttr = pAttrLease.Pointer;
@@ -130,9 +129,13 @@ public partial class UiaAdapterWrapper {
             GetCanonicalTypeName(fn.Name).Equals("Quit", StringComparison.OrdinalIgnoreCase) &&
             GetCanonicalTypeName(ResolveWrapperTypeName(fn.RawReturnType, fn.Name)).TrimEnd('?') == "void");
 
+        string progIdLiteral = string.IsNullOrWhiteSpace(coClassProgId)
+                    ? "\"\""
+                    : FormatStringDefaultLiteral(true, coClassProgId);
+
         string? parameterlessCtor = coClassClsid is Guid clsid
                     ? /*lang=c#*/ $$"""
-                {{(hasQuitMethod ? "[global::System.Diagnostics.DebuggerBrowsable(global::System.Diagnostics.DebuggerBrowsableState.Never)]\n    private readonly bool _createdByConstructor;\n    " : "")}}public {{safeTypeName}}() : this(global::{{RootNamespace}}.ComInvoker.CreateInstance(new global::System.Guid("{{clsid:D}}"))) {
+                {{(hasQuitMethod ? "[global::System.Diagnostics.DebuggerBrowsable(global::System.Diagnostics.DebuggerBrowsableState.Never)]\n    private readonly bool _createdByConstructor;\n    " : "")}}public {{safeTypeName}}(bool useProgId = true) : this(global::{{RootNamespace}}.ComInvoker.CreateInstance(new global::System.Guid("{{clsid:D}}"), {{progIdLiteral}}, useProgId)) {
                     {{(hasQuitMethod ? "_createdByConstructor = true;\n        " : "")}}if (ComBehavior == null)
                         AttachBehavior(new ComBehavior());
                     ComBehavior?.Tracker.GetCheckPoint();
@@ -231,7 +234,7 @@ public class {{safeTypeName}}{{inheritance}} {
 
         AppendLine("    internal override object ReadDebuggerProperty(int index) => index switch {");
         for (int index = 0; index < debuggerMembers.Length; index++)
-            AppendLine($"        {index} => {debuggerMembers[index].Read},");
+            AppendLine($"        {index} => (object){debuggerMembers[index].Read},"); //Dzięki (object) każda gałąź ma typ object, więc kompilator nigdy nie użyje niejawnych operatorów konwersji ComProxy
         AppendLine("        _ => throw new global::System.ArgumentOutOfRangeException(nameof(index))");
         AppendLine("    };");
 
@@ -433,10 +436,12 @@ public class {{safeTypeName}}{{inheritance}} {
 
             string wrapRet = GetCanonicalTypeName(ResolveWrapperTypeName(fn.RawReturnType, fn.Name));
             string cleanWrapRet = wrapRet.TrimEnd('?');
-            if (cleanWrapRet == "object" && TryGetObjectReturnTypeOverride(currentTypeLibName, baseName, fn.Name, out string? overrideRetType)) {
-                wrapRet = overrideRetType!;
+            if ((IsTargetReturnType(cleanWrapRet) || cleanWrapRet == "ComProxy") &&
+                TryGetObjectReturnTypeOverride(currentTypeLibName, baseName, fn.Name, out string? overrideRetType)) {
+                wrapRet = GetCanonicalTypeName(overrideRetType!);
                 cleanWrapRet = wrapRet.TrimEnd('?');
             }
+
             string cleanWrapRetNoGlobal = cleanWrapRet.StartsWith("global::", StringComparison.Ordinal)
                 ? cleanWrapRet[8..]
                 : cleanWrapRet;
@@ -527,10 +532,8 @@ public class {{safeTypeName}}{{inheritance}} {
                 };
 
                 ObjectParamSpec? objectParamOverride = null;
-                if (pRawType == "void" || cleanPWrapType == "void" || cleanPWrapType == "object" || cleanPWrapType == "object[]") {
-                    if (TryGetObjectParamKind(currentTypeLibName, baseName, fn.Name, pName, out ObjectParamSpec matchedSpec))
-                        objectParamOverride = matchedSpec;
-                }
+                if (TryGetObjectParamKind(currentTypeLibName, baseName, fn.Name, pName, out ObjectParamSpec matchedSpec))
+                    objectParamOverride = matchedSpec;
 
                 string paramTypeForDecl;
                 if (objectParamOverride is ObjectParamSpec spec) {
@@ -739,8 +742,13 @@ public class {{safeTypeName}}{{inheritance}} {
 
                 AppendLine(FormatMethod(signature));
 
-                if (hasObjectParam && !TryGetObjectTransform(currentTypeLibName, baseName, fn.Name, out _)) //do not emit object param log if a transform is defined for this method
-                    RecordObjectParamMethod(currentTypeLibName, FormatMethod(signatureWithoutNew), baseName);
+                bool hasTransform = TryGetObjectTransform(currentTypeLibName, baseName, fn.Name, out var transform);
+                bool hasParamTransform = hasTransform && transform.Params is { Count: > 0 };
+                bool hasReturnOverride = hasTransform && transform.ReturnKind is not null;
+                bool hasTargetReturn = IsTargetReturnType(methodDeclRet);
+
+                if ((hasObjectParam && !hasParamTransform) || (hasTargetReturn && !hasReturnOverride))
+                    LogObjectParamMethod(currentTypeLibName, FormatMethod(signatureWithoutNew), baseName);
             }
         }
 
@@ -807,6 +815,9 @@ public class {{safeTypeName}}{{inheritance}} {
         AdobeObjectsMemberSignatures? adobeObjectsSignatures) {
         if (ComProxyPropertyNames.Contains(methodIdentifier) ||
             ComProxyMethodSignatures.Contains(methodHidingKey))
+            return "new ";
+
+        if (methodHidingKey is "Dispose()" or "GetType()" or "ToString()" or "Equals(object)" or "GetHashCode()")
             return "new ";
 
         if (collectionType != CollectionType.typedAdobe)
@@ -1434,7 +1445,5 @@ public class {{safeTypeName}}{{inheritance}} {
         }
     }
 
-    private string GetCanonicalTypeName(string typeName) => CanonicalTypeNames.Resolve(
-        typeName, AdapterClassName, KnownInterfaces, KnownEnums,
-        KnownExternalInterfaces, KnownExternalEnums);
+    private string GetCanonicalTypeName(string typeName) => _typeNameResolver.Parse(typeName).ToCSharpName();
 }

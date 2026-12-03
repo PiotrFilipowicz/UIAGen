@@ -34,7 +34,7 @@ namespace UiaAdapter.TemplateSyntax {
         public IntPtr ComPointer { get; private set; }
         [DebuggerBrowsable(DebuggerBrowsableState.Never)]
         public IComBehavior ComBehavior { get; private set; }
-
+        internal InvokeMode EffectiveInvocationMode { get => ComBehavior?.InvocationMode ?? InvokeMode.Early; }
         protected ComStub(object source) {
             if (source == null)
                 throw new ArgumentNullException(nameof(source));
@@ -205,7 +205,7 @@ namespace UiaAdapter.TemplateSyntax {
                     value = ComInvoker.GetDynamicValue(
                         this,
                         propertyName,
-                        ComBehavior.InvocationMode,
+                        EffectiveInvocationMode,
                         forceLateInvoke: true,
                         knownDispId: -1,
                         typeKey: string.Empty);
@@ -320,28 +320,28 @@ namespace UiaAdapter.TemplateSyntax {
         [global::System.Runtime.CompilerServices.IndexerName("Indexer")]
         public ComProxy this[int index] {
             get {
-                return InheritTracker(ComObjectExtensions.ToComProxy(ComInvoker.GetIndexer(this, index, ComBehavior.InvocationMode, ForceLateInvoke, TypeCacheKey)));
+                return InheritTracker(ComObjectExtensions.ToComProxy(ComInvoker.GetIndexer(this, index, EffectiveInvocationMode, ForceLateInvoke, TypeCacheKey)));
             }
         }
 
         public ComProxy Item(object index) {
-            return InheritTracker(ComObjectExtensions.ToComProxy(ComInvoker.GetIndexer(this, index, ComBehavior.InvocationMode, ForceLateInvoke, TypeCacheKey)));
+            return InheritTracker(ComObjectExtensions.ToComProxy(ComInvoker.GetIndexer(this, index, EffectiveInvocationMode, ForceLateInvoke, TypeCacheKey)));
         }
 
         public ComProxy Item(object row, object column) {
-            return InheritTracker(ComObjectExtensions.ToComProxy(ComInvoker.DirectInvoke(this, "Item", ComBehavior.InvocationMode, ForceLateInvoke, -1, TypeCacheKey, row, column)));
+            return InheritTracker(ComObjectExtensions.ToComProxy(ComInvoker.DirectInvoke(this, "Item", EffectiveInvocationMode, ForceLateInvoke, -1, TypeCacheKey, row, column)));
         }
 
         public object GetProperty(string propertyName) {
-            return InheritTracker(ComObjectExtensions.ToComProxy(ComInvoker.GetProperty(this, propertyName, ComBehavior.InvocationMode, ForceLateInvoke, -1, TypeCacheKey)));
+            return InheritTracker(ComObjectExtensions.ToComProxy(ComInvoker.GetProperty(this, propertyName, EffectiveInvocationMode, ForceLateInvoke, -1, TypeCacheKey)));
         }
 
         public void SetProperty(string propertyName, object value) {
-            ComInvoker.SetProperty(this, propertyName, value, ComBehavior.InvocationMode, ForceLateInvoke, -1, TypeCacheKey);
+            ComInvoker.SetProperty(this, propertyName, value, EffectiveInvocationMode, ForceLateInvoke, -1, TypeCacheKey);
         }
 
         public object InvokeMethod(string methodName, params object[] args) {
-            object raw = ComInvoker.InvokeMethod(this, methodName, ComBehavior.InvocationMode, ForceLateInvoke, -1, TypeCacheKey, args);
+            object raw = ComInvoker.InvokeMethod(this, methodName, EffectiveInvocationMode, ForceLateInvoke, -1, TypeCacheKey, args);
             if (raw == null)
                 return InheritTracker(Missing());
             if (ComStubOps.IsComObject(raw) || raw is IComWrapper)
@@ -453,59 +453,63 @@ namespace UiaAdapter.TemplateSyntax {
         public static object UnwrapInterface(object value) => Unwrap(value) ?? ComNullDispatch.Instance;
 
         protected TValue GetValue<TValue>(string name, int knownDispId) where TValue : struct {
-            return ComInvoker.GetValue<TValue>(this, name, ComBehavior.InvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey);
+            return ComInvoker.GetValue<TValue>(this, name, EffectiveInvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey);
         }
 
         protected TValue InvokeValue<TValue>(string name, int knownDispId, params object[] args) where TValue : struct {
-            return ComInvoker.InvokeValue<TValue>(this, name, ComBehavior.InvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args);
+            return ComInvoker.InvokeValue<TValue>(this, name, EffectiveInvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args);
         }
 
         protected TWrapper GetWrapper<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TWrapper>(string name, int knownDispId) where TWrapper : class {
-            return ComInvoker.GetWrapper<TWrapper>(this, name, ComBehavior.InvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey);
+            return ComInvoker.GetWrapper<TWrapper>(this, name, EffectiveInvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey);
         }
 
         protected TWrapper InvokeWrapper<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TWrapper>(string name, int knownDispId, params object[] args) where TWrapper : class {
-            return ComInvoker.InvokeWrapper<TWrapper>(this, name, ComBehavior.InvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args);
+            return ComInvoker.InvokeWrapper<TWrapper>(this, name, EffectiveInvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args);
         }
 
         protected TWrapper InvokeCollectionItem<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TWrapper>(string name, int knownDispId, params object[] args) where TWrapper : class {
-            return ComInvoker.InvokeCollectionItem<TWrapper>(this, name, ComBehavior.InvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args);
+            return ComInvoker.InvokeCollectionItem<TWrapper>(this, name, EffectiveInvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args);
+        }
+
+        protected TWrapper InvokeCollectionProperty<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TWrapper>(string name, int knownDispId, params object[] args) where TWrapper : class {
+            return ComInvoker.InvokeCollectionProperty<TWrapper>(this, name, EffectiveInvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args);
         }
 
         protected string GetString(string name, int knownDispId) {
-            return ComInvoker.GetString(this, name, ComBehavior.InvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey);
+            return ComInvoker.GetString(this, name, EffectiveInvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey);
         }
 
         protected string InvokeString(string name, int knownDispId, params object[] args) {
-            return ComInvoker.InvokeString(this, name, ComBehavior.InvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args);
+            return ComInvoker.InvokeString(this, name, EffectiveInvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args);
         }
 
         protected object GetDynamicValue(string name, int knownDispId) {
-            return ComInvoker.GetDynamicValue(this, name, ComBehavior.InvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey);
+            return ComInvoker.GetDynamicValue(this, name, EffectiveInvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey);
         }
 
         protected object InvokeDynamicValue(string name, int knownDispId, params object[] args) {
-            return ComInvoker.InvokeDynamicValue(this, name, ComBehavior.InvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args);
+            return ComInvoker.InvokeDynamicValue(this, name, EffectiveInvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args);
         }
 
         protected T[] InvokeArray<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] T>(string name, int knownDispId, params object[] args) {
-            return UnwrapOutArray<T>(ComInvoker.InvokeDynamicValue(this, name, ComBehavior.InvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args), name);
+            return UnwrapOutArray<T>(ComInvoker.InvokeDynamicValue(this, name, EffectiveInvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args), name);
         }
 
         protected void Set<TValue>(string name, TValue value, int knownDispId) {
-            ComInvoker.SetProperty(this, name, ComBehavior.InvocationMode, value, ForceLateInvoke, knownDispId, TypeCacheKey);
+            ComInvoker.SetProperty(this, name, EffectiveInvocationMode, value, ForceLateInvoke, knownDispId, TypeCacheKey);
         }
 
         protected void SetRef<TValue>(string name, TValue value, int knownDispId) {
-            ComInvoker.SetPropertyRef(this, name, value, ComBehavior.InvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey);
+            ComInvoker.SetPropertyRef(this, name, value, EffectiveInvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey);
         }
 
         protected void SetAuto<TValue>(string name, TValue value, int knownDispId) {
             bool isComReference = value is IComWrapper wrapper && wrapper.ComPointer != IntPtr.Zero;
             if (isComReference)
-                ComInvoker.SetPropertyRef(this, name, value, ComBehavior.InvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey);
+                ComInvoker.SetPropertyRef(this, name, value, EffectiveInvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey);
             else
-                ComInvoker.SetProperty(this, name, ComBehavior.InvocationMode, value, ForceLateInvoke, knownDispId, TypeCacheKey);
+                ComInvoker.SetProperty(this, name, EffectiveInvocationMode, value, ForceLateInvoke, knownDispId, TypeCacheKey);
         }
 
         protected void SetIndexer<TValue>(string name, TValue value, int knownDispId, bool supportsPut, bool supportsPutRef, params object[] indices) {
@@ -515,39 +519,39 @@ namespace UiaAdapter.TemplateSyntax {
             bool isComReference = value is IComWrapper wrapper && wrapper.ComPointer != IntPtr.Zero;
             bool isSetRef = supportsPutRef && (!supportsPut || isComReference);
             args[args.Length - 1] = isSetRef ? UnwrapInterface(value) : value;
-            ComInvoker.SetIndexer(this, name, ComBehavior.InvocationMode, ForceLateInvoke, knownDispId, isSetRef, TypeCacheKey, args);
+            ComInvoker.SetIndexer(this, name, EffectiveInvocationMode, ForceLateInvoke, knownDispId, isSetRef, TypeCacheKey, args);
         }
 
         protected void InvokeVoid(string name, int knownDispId, params object[] args) {
-            ComInvoker.InvokeMethod(this, name, ComBehavior.InvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args);
+            ComInvoker.InvokeMethod(this, name, EffectiveInvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args);
         }
 
         protected TValue InvokeValueByRef<TValue>(string name, int knownDispId, object[] args, ushort[] byRefSpecs) where TValue : struct {
-            return ComInvoker.InvokeValueByRef<TValue>(this, name, ComBehavior.InvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args, byRefSpecs);
+            return ComInvoker.InvokeValueByRef<TValue>(this, name, EffectiveInvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args, byRefSpecs);
         }
 
         protected TWrapper InvokeWrapperByRef<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TWrapper>(string name, int knownDispId, object[] args, ushort[] byRefSpecs) where TWrapper : class {
-            return ComInvoker.InvokeWrapperByRef<TWrapper>(this, name, ComBehavior.InvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args, byRefSpecs);
+            return ComInvoker.InvokeWrapperByRef<TWrapper>(this, name, EffectiveInvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args, byRefSpecs);
         }
 
         protected TWrapper InvokeCollectionItemByRef<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TWrapper>(string name, int knownDispId, object[] args, ushort[] byRefSpecs) where TWrapper : class {
-            return ComInvoker.InvokeCollectionItemByRef<TWrapper>(this, name, ComBehavior.InvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args, byRefSpecs);
+            return ComInvoker.InvokeCollectionItemByRef<TWrapper>(this, name, EffectiveInvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args, byRefSpecs);
         }
 
         protected string InvokeStringByRef(string name, int knownDispId, object[] args, ushort[] byRefSpecs) {
-            return ComInvoker.InvokeStringByRef(this, name, ComBehavior.InvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args, byRefSpecs);
+            return ComInvoker.InvokeStringByRef(this, name, EffectiveInvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args, byRefSpecs);
         }
 
         protected object InvokeDynamicValueByRef(string name, int knownDispId, object[] args, ushort[] byRefSpecs) {
-            return ComInvoker.InvokeDynamicValueByRef(this, name, ComBehavior.InvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args, byRefSpecs);
+            return ComInvoker.InvokeDynamicValueByRef(this, name, EffectiveInvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args, byRefSpecs);
         }
 
         protected T[] InvokeArrayByRef<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] T>(string name, int knownDispId, object[] args, ushort[] byRefSpecs) {
-            return UnwrapOutArray<T>(ComInvoker.InvokeDynamicValueByRef(this, name, ComBehavior.InvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args, byRefSpecs), name);
+            return UnwrapOutArray<T>(ComInvoker.InvokeDynamicValueByRef(this, name, EffectiveInvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args, byRefSpecs), name);
         }
 
         protected void InvokeVoidByRef(string name, int knownDispId, object[] args, ushort[] byRefSpecs) {
-            ComInvoker.InvokeMethodByRef(this, name, ComBehavior.InvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args, byRefSpecs);
+            ComInvoker.InvokeMethodByRef(this, name, EffectiveInvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args, byRefSpecs);
         }
 
         protected object UnwrapOutDynamic(object raw) {
@@ -576,23 +580,36 @@ namespace UiaAdapter.TemplateSyntax {
         protected T[] UnwrapOutArray<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] T>(object value, string name) {
             if (value == null || (value is ComProxy cp && cp.IsMissing))
                 return Array.Empty<T>();
+            if (value is ComProxy cpWithArray && cpWithArray.Value is Array innerArray)
+                value = innerArray;
             if (value is T[] typedArray)
                 return typedArray;
             if (value is Array array) {
                 T[] result = new T[array.Length];
                 for (int index = 0; index < array.Length; index++) {
                     object element = array.GetValue(index);
-                    if (element is T typedElement) {
+                    if (element == null || element is DBNull) {
+                        result[index] = typeof(T) == typeof(ComProxy)
+                            ? (T)(object)InheritTracker(Missing())
+                            : default;
+                    }
+                    else if (element is T typedElement) {
                         result[index] = typedElement;
                     }
                     else if (typeof(T) == typeof(ComProxy) || typeof(T) == typeof(object)) {
                         result[index] = (T)UnwrapOutDynamic(element);
                     }
+                    else if (typeof(T) == typeof(string)) {
+                        result[index] = (T)(object)(element is ComProxy elemCp ? (elemCp.IsMissing ? string.Empty : elemCp.ToString()) : element.ToString() ?? string.Empty);
+                    }
+                    else if (typeof(T).IsValueType) {
+                        object rawVal = element is ComProxy scalarCp ? scalarCp.Value : element;
+                        result[index] = typeof(T).IsEnum
+                            ? (T)Enum.ToObject(typeof(T), global::System.Convert.ToInt32(rawVal, global::System.Globalization.CultureInfo.InvariantCulture))
+                            : (T)global::System.Convert.ChangeType(rawVal, typeof(T), global::System.Globalization.CultureInfo.InvariantCulture);
+                    }
                     else if (element is ComPointerLease || ComStubOps.IsComObject(element) || element is IComWrapper) {
                         result[index] = InheritTracker((T)ComObjectExtensions.As(typeof(T), element));
-                    }
-                    else if (element is ComProxy elemProxy && elemProxy.IsMissing && !typeof(T).IsValueType) {
-                        result[index] = (T)ComObjectExtensions.As(typeof(T), element);
                     }
                     else {
                         result[index] = (T)element;
@@ -613,7 +630,7 @@ namespace UiaAdapter.TemplateSyntax {
         [global::System.Runtime.CompilerServices.IndexerName("Indexer")]
         public TItem this[object index] {
             get {
-                var raw = ComInvoker.GetIndexer(this, index, ComBehavior.InvocationMode, ForceLateInvoke, TypeCacheKey);
+                var raw = ComInvoker.GetIndexer(this, index, EffectiveInvocationMode, ForceLateInvoke, TypeCacheKey);
                 if (typeof(TItem) == typeof(string)) {
                     return (TItem)(object)(raw?.ToString() ?? string.Empty);
                 }
@@ -633,7 +650,7 @@ namespace UiaAdapter.TemplateSyntax {
         [global::System.Runtime.CompilerServices.IndexerName("Indexer")]
         public TItem this[object row, object column] {
             get {
-                var raw = ComInvoker.DirectInvoke(this, "Item", ComBehavior.InvocationMode, ForceLateInvoke, 0, TypeCacheKey, row, column);
+                var raw = ComInvoker.DirectInvoke(this, "Item", EffectiveInvocationMode, ForceLateInvoke, 0, TypeCacheKey, row, column);
                 if (typeof(TItem) == typeof(string)) {
                     return (TItem)(object)(raw?.ToString() ?? string.Empty);
                 }
@@ -674,7 +691,7 @@ namespace UiaAdapter.TemplateSyntax {
 
         public new IEnumerator<TItem> GetEnumerator() {
             object rawEnum = null;
-            try { rawEnum = ComInvoker.DirectInvoke(this, "_NewEnum", ComBehavior.InvocationMode, ForceLateInvoke, -4, ComInvokeKind.PropertyGet, TypeCacheKey, null); }
+            try { rawEnum = ComInvoker.DirectInvoke(this, "_NewEnum", EffectiveInvocationMode, ForceLateInvoke, -4, ComInvokeKind.PropertyGet, TypeCacheKey, null); }
             catch (global::System.Runtime.InteropServices.COMException) when (!IsMissing) { }
 
             int fetchedCount = 0;
@@ -890,7 +907,7 @@ namespace UiaAdapter.TemplateSyntax {
                     object rawCount = ComInvoker.GetDynamicValue(
                         collection,
                         "Count",
-                        collection.ComBehavior.InvocationMode,
+                        collection.EffectiveInvocationMode,
                         forceLateInvoke: true,
                         knownDispId: -1,
                         typeKey: string.Empty);
@@ -1131,7 +1148,7 @@ namespace UiaAdapter.TemplateSyntax {
                 return _value;
             _evaluated = true;
             try {
-                _value = ComInvoker.GetDynamicValue(_target, Name, _target.ComBehavior.InvocationMode, forceLateInvoke: true, knownDispId: -1, typeKey: string.Empty);
+                _value = ComInvoker.GetDynamicValue(_target, Name, _target.EffectiveInvocationMode, forceLateInvoke: true, knownDispId: -1, typeKey: string.Empty);
                 if (_value is ComProxy asComProxy) {
                     asComProxy.ForceLateInvoke = true;
                     asComProxy._dbgTypeInfo = ComInvoker.InvocationContext.LastPathLabel;
@@ -1209,7 +1226,7 @@ namespace UiaAdapter.TemplateSyntax {
 
         public IEnumerator<ComProxy> GetEnumerator() {
             object rawEnum = null;
-            try { rawEnum = ComInvoker.DirectInvoke(this, "_NewEnum", ComBehavior.InvocationMode, ForceLateInvoke, -4, ComInvokeKind.PropertyGet, TypeCacheKey, null); }
+            try { rawEnum = ComInvoker.DirectInvoke(this, "_NewEnum", EffectiveInvocationMode, ForceLateInvoke, -4, ComInvokeKind.PropertyGet, TypeCacheKey, null); }
             catch (global::System.Runtime.InteropServices.COMException) when (!IsMissing) { }
 
             int fetchedCount = 0;
@@ -1389,7 +1406,7 @@ namespace UiaAdapter.TemplateSyntax {
             string typeKey = _forceLateInvoke ? string.Empty : _collection.TypeCacheKey;
             object rawEnum;
             try {
-                rawEnum = ComInvoker.DirectInvoke(_collection, "_NewEnum", _collection.ComBehavior.InvocationMode, effectiveForceLate, -4, ComInvokeKind.PropertyGet, typeKey, null);
+                rawEnum = ComInvoker.DirectInvoke(_collection, "_NewEnum", _collection.EffectiveInvocationMode, effectiveForceLate, -4, ComInvokeKind.PropertyGet, typeKey, null);
             }
             catch {
                 return false;
@@ -1530,7 +1547,7 @@ namespace UiaAdapter.TemplateSyntax {
                 int rawCount;
                 if (forceLateInvoke) {
                     rawCount = global::System.Convert.ToInt32(
-                        ComInvoker.GetDynamicValue(collection, "Count", collection.ComBehavior.InvocationMode, forceLateInvoke: true, knownDispId: -1, typeKey: string.Empty),
+                        ComInvoker.GetDynamicValue(collection, "Count", collection.EffectiveInvocationMode, forceLateInvoke: true, knownDispId: -1, typeKey: string.Empty),
                         global::System.Globalization.CultureInfo.InvariantCulture);
                 }
                 else if (!collection.TryGetGeneratedCount(out rawCount)) {
@@ -1615,7 +1632,7 @@ namespace UiaAdapter.TemplateSyntax {
             string typeKey = forceLateInvoke ? string.Empty : collection.TypeCacheKey;
             object rawEnum = null;
             try {
-                rawEnum = ComInvoker.DirectInvoke(collection, "_NewEnum", collection.ComBehavior.InvocationMode, effectiveForceLate, -4, ComInvokeKind.PropertyGet, typeKey, null);
+                rawEnum = ComInvoker.DirectInvoke(collection, "_NewEnum", collection.EffectiveInvocationMode, effectiveForceLate, -4, ComInvokeKind.PropertyGet, typeKey, null);
             }
             catch {
                 return null;
@@ -1726,7 +1743,7 @@ namespace UiaAdapter.TemplateSyntax {
                 object rawItem = ComInvoker.GetIndexer(
                     _collection,
                     _index,
-                    _collection.ComBehavior.InvocationMode,
+                    _collection.EffectiveInvocationMode,
                     forceLateInvoke: _forceLateInvoke || _collection.ForceLateInvoke,
                     typeKey: _forceLateInvoke ? string.Empty : _collection.TypeCacheKey);
                 _invoking = NormalizeInvokingLabel(ComInvoker.InvocationContext.LastPathLabel, _forceLateInvoke);
@@ -1775,6 +1792,8 @@ namespace UiaAdapter.TemplateSyntax {
         private readonly ComProxies _collection;
         public ComProxiesDebugView(ComProxies collection) => _collection = collection;
 
+        [DebuggerBrowsable(DebuggerBrowsableState.Never)]
+        public bool IsMissing => _collection == null || _collection.IsMissing;
         public DynamicComTree _DynamicDisplay => _collection._DynamicDisplay;
 
         [DebuggerBrowsable(DebuggerBrowsableState.RootHidden)]

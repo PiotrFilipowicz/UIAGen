@@ -42,6 +42,8 @@ internal static class ProgramHelpers {
         if (!listOnly)
             ArgumentException.ThrowIfNullOrWhiteSpace(outputFolder);
 
+        UiaAdapterWrapper.ClearWrapperLog();
+
         string? fullOutputFolder = string.IsNullOrWhiteSpace(outputFolder) ? null : Path.GetFullPath(outputFolder);
         string[] normalizedFilters = NormalizeFolderFilters(folderFilters);
         bool hasFilter = normalizedFilters.Length > 0;
@@ -357,16 +359,13 @@ internal static class ProgramHelpers {
 
         var primaryLibs = new List<(string ProgId, ITypeLib TypeLib)>();
         bool allSucceeded = true;
+        ITypeLibrarySource source = CompositeTypeLibrarySource.CreateDefault();
 
         foreach (string progId in progIds) {
             if (string.IsNullOrWhiteSpace(progId))
                 continue;
 
-            ITypeLib? lib = File.Exists(progId)
-                ? TlbResolver.Loader.TypeLibFromFile(Path.GetFullPath(progId))
-                : TlbResolver.Finder.TypeLibFromName(progId);
-
-            if (lib == null) {
+            if (!source.TryResolve(progId, out TypeLibraryInput resolved)) {
                 Console.ForegroundColor = ConsoleColor.Red;
                 Console.WriteLine($"Error: Could not load the type library for '{progId}'.");
                 Console.ResetColor();
@@ -374,7 +373,7 @@ internal static class ProgramHelpers {
                 continue;
             }
 
-            primaryLibs.Add((progId, lib));
+            primaryLibs.Add((resolved.Source, resolved.TypeLibrary));
         }
 
         if (primaryLibs.Count == 0 || !allSucceeded)
@@ -392,8 +391,14 @@ internal static class ProgramHelpers {
         string? dllDestinationFolder = null,
         bool listOnly = false) {
 
-        string rootNamespace = TypeLibDependencyScanner.SanitizeNamespace(adapterName);
-        List<DiscoveredTypeLib> allLibs = TypeLibDependencyScanner.Discover(primaryLibs, rootNamespace);
+        GenerationContext context = GenerationContext.Create(
+            primaryLibs,
+            adapterName,
+            outputFolder ?? string.Empty,
+            compile,
+            listOnly);
+        string rootNamespace = context.RootNamespace;
+        List<DiscoveredTypeLib> allLibs = context.TypeLibraries.Libraries.ToList();
 
         string externalPrefix = $"{rootNamespace}.";
         string[] externalNames = allLibs
@@ -440,7 +445,8 @@ internal static class ProgramHelpers {
             File.Delete(staleFile);
         }
 
-        WriteRuntimeSources(fullOutputFolder);
+        var projectWriter = new GeneratedProjectWriter();
+        projectWriter.WriteRuntimeSources(fullOutputFolder);
 
         var builtWrappers = new List<UiaAdapterWrapper>(allLibs.Count);
         foreach (DiscoveredTypeLib current in allLibs) {
@@ -459,35 +465,38 @@ internal static class ProgramHelpers {
                 rootNamespace: rootNamespace,
                 emitInfrastructure: false);
 
+
             builtWrappers.Add(comWrapper);
-            CreateTemplateFile(comWrapper.EnumsBuilder, fullOutputFolder, current.FilePrefix, "Enums.cs");
-            CreateTemplateFile(comWrapper.WrappersBuilder, fullOutputFolder, current.FilePrefix, "Wrap.cs");
+            projectWriter.WriteGeneratedSource(comWrapper.EnumsBuilder, fullOutputFolder, current.FilePrefix, "Enums.cs");
+            projectWriter.WriteGeneratedSource(comWrapper.WrappersBuilder, fullOutputFolder, current.FilePrefix, "Wrap.cs");
         }
 
         Console.WriteLine($"Generating shared infrastructure: {rootNamespace} -> Generated.UIA.{rootNamespace}.Infra.cs");
         StringBuilder sharedInfra = UiaAdapterWrapper.BuildSharedInfrastructure(rootNamespace, builtWrappers);
-        CreateTemplateFile(sharedInfra, fullOutputFolder, rootNamespace, "Infra.cs");
+        projectWriter.WriteGeneratedSource(sharedInfra, fullOutputFolder, rootNamespace, "Infra.cs");
 
         Console.WriteLine($"Generating base objects: {rootNamespace} -> Generated.UIA.{rootNamespace}.BaseObjects.cs");
         StringBuilder baseObjects = UiaAdapterWrapper.BuildSharedBaseObjects(rootNamespace);
-        CreateTemplateFile(baseObjects, fullOutputFolder, rootNamespace, "BaseObjects.cs");
+        projectWriter.WriteGeneratedSource(baseObjects, fullOutputFolder, rootNamespace, "BaseObjects.cs");
 
         Console.WriteLine($"Generating type mappings: {rootNamespace} -> Generated.UIA.{rootNamespace}.TypeMappings.cs");
         StringBuilder typeMappings = UiaAdapterWrapper.BuildSharedTypeMappings(rootNamespace, builtWrappers);
-        CreateTemplateFile(typeMappings, fullOutputFolder, rootNamespace, "TypeMappings.cs");
+        projectWriter.WriteGeneratedSource(typeMappings, fullOutputFolder, rootNamespace, "TypeMappings.cs");
 
         string projectName = $"{Path.GetFileName(fullOutputFolder)}.csproj";
-        string projectFilePath = CreateProjectFile(fullOutputFolder, projectName);
+        string projectFilePath = projectWriter.EnsureProjectFile(fullOutputFolder, projectName);
 
         Console.ForegroundColor = ConsoleColor.Green;
         Console.WriteLine($"Successfully generated adapter '{rootNamespace}' in: {fullOutputFolder}");
         Console.ResetColor();
 
+        UiaAdapterWrapper.WriteWrapperLog($"{fullOutputFolder}\\{Path.GetFileName(fullOutputFolder)}.WrapperLog.txt");
+
         if (compile) {
             string targetDllFolder = !string.IsNullOrWhiteSpace(dllDestinationFolder)
                 ? Path.GetFullPath(dllDestinationFolder)
                 : fullOutputFolder;
-            if (!CompileProject(projectFilePath, targetDllFolder))
+            if (!new AdapterCompiler().Compile(projectFilePath, targetDllFolder))
                 return false;
         }
         else {
@@ -497,200 +506,4 @@ internal static class ProgramHelpers {
         return true;
     }
 
-    private static bool CompileProject(string projectFilePath, string destinationFolder) {
-        string projectDir = Path.GetDirectoryName(projectFilePath)
-            ?? throw new InvalidOperationException($"Cannot determine project directory for '{projectFilePath}'.");
-        string assemblyName = Path.GetFileNameWithoutExtension(projectFilePath);
-
-        if (!RunDotnetCommand(projectDir, $"restore \"{projectFilePath}\" /nodeReuse:false", out string restoreOut, out string restoreErr, out int restoreExit)) {
-            Console.ForegroundColor = ConsoleColor.Red;
-            Console.WriteLine($"Failed to restore adapter '{assemblyName}' (exit code {restoreExit}):");
-            Console.ResetColor();
-            if (!string.IsNullOrWhiteSpace(restoreOut))
-                Console.Error.WriteLine(restoreOut.TrimEnd());
-            if (!string.IsNullOrWhiteSpace(restoreErr))
-                Console.Error.WriteLine(restoreErr.TrimEnd());
-            Console.WriteLine();
-            return false;
-        }
-
-        if (!RunDotnetCommand(projectDir, $"build \"{projectFilePath}\" -c Release --no-restore -p:UseSharedCompilation=false /nodeReuse:false", out string buildOut, out string buildErr, out int buildExit)) {
-            Console.ForegroundColor = ConsoleColor.Red;
-            Console.WriteLine($"Failed to compile adapter '{assemblyName}.dll' (exit code {buildExit}):");
-            Console.ResetColor();
-            if (!string.IsNullOrWhiteSpace(buildOut))
-                Console.Error.WriteLine(buildOut.TrimEnd());
-            if (!string.IsNullOrWhiteSpace(buildErr))
-                Console.Error.WriteLine(buildErr.TrimEnd());
-            Console.WriteLine();
-            return false;
-        }
-
-        string builtDllPath = Path.Combine(projectDir, "bin", "Release", "net8.0", $"{assemblyName}.dll");
-        if (!File.Exists(builtDllPath)) {
-            Console.ForegroundColor = ConsoleColor.Red;
-            Console.WriteLine($"Compiled assembly not found at expected path: '{builtDllPath}'.");
-            Console.ResetColor();
-            Console.WriteLine();
-            return false;
-        }
-
-        Directory.CreateDirectory(destinationFolder);
-        string destinationDllPath = Path.Combine(destinationFolder, $"{assemblyName}.dll");
-        File.Copy(builtDllPath, destinationDllPath, overwrite: true);
-
-        Console.ForegroundColor = ConsoleColor.Green;
-        Console.WriteLine($"Successfully compiled adapter '{assemblyName}.dll' in: {destinationFolder}");
-        Console.ResetColor();
-        Console.WriteLine();
-        return true;
     }
-
-    private static bool RunDotnetCommand(string workingDirectory, string arguments, out string stdOut, out string stdErr, out int exitCode) {
-        var startInfo = new ProcessStartInfo {
-            FileName = "dotnet",
-            Arguments = arguments,
-            WorkingDirectory = workingDirectory,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true
-        };
-        startInfo.Environment["DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER"] = "1";
-
-        using Process? process = Process.Start(startInfo);
-        if (process == null) {
-            stdOut = string.Empty;
-            stdErr = $"Failed to start 'dotnet {arguments}'.";
-            exitCode = -1;
-            return false;
-        }
-
-        stdOut = process.StandardOutput.ReadToEnd();
-        stdErr = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-        exitCode = process.ExitCode;
-        return exitCode == 0;
-    }
-
-    static string LicenseHeader(string csFileName) {
-        return $$"""
-//------------------------------------------------------------------------------
-// <copyright file="{{csFileName}}" company="Piotr Filipowicz">
-//     Copyright (c) 2026 Piotr Filipowicz. All rights reserved.
-//     Licensed under GNU LGPL v3 with Code Generation Exception.
-// </copyright>
-// <security>
-//     Integrity Notice: Official commits, tags, and release artifacts of this
-//     project are cryptographically signed.
-// </security>
-//------------------------------------------------------------------------------
-
-""";
-
-    }
-
-    private static StreamReader GetStreamFromResource(string resourceName) {
-        Assembly assembly = typeof(Program).Assembly;
-        Stream stream = assembly.GetManifestResourceStream(resourceName)
-           ?? throw new InvalidOperationException($"Embedded source not found: {resourceName}.");
-        return new StreamReader(stream);
-    }
-
-    private static StreamReader GetStreamFromStringBuilder(StringBuilder sb) {
-        MemoryStream stream = new MemoryStream(Encoding.UTF8.GetBytes(sb.ToString()));
-        return new StreamReader(stream);
-    }
-
-    private static void WriteGeneratedStream(StreamReader reader, string generatedName, string Header, string? eol) {
-        using TextWriter writer = File.CreateText(generatedName);
-        writer.Write(Header);
-        if (Path.GetFileName(generatedName).StartsWith("Generated.UIA.")) {
-            writer.WriteLine();
-            writer.WriteLine("#nullable disable");
-        }
-        string? line;
-        bool remarksRead = false;
-        bool blockStart = false;
-        bool blockEnd = false;
-        while ((line = reader.ReadLine()) != null) {
-            if (!remarksRead) { // remove any existing header comments from the embedded source
-                if (line.StartsWith("//") || string.IsNullOrWhiteSpace(line))
-                    continue;
-                remarksRead = true;
-            }
-            if (!blockStart && line.StartsWith("#if UIA_ADAPTER_TEMPLATE")) { // skip first conditional compilation block in the embedded source
-                blockStart = true;
-                continue;
-            }
-            if (!blockEnd && blockStart) {
-                if (line.StartsWith("#endif"))
-                    blockEnd = true;
-                continue;
-            }
-            writer.WriteLine(line);
-        }
-        if(eol != null)
-            writer.WriteLine(eol);
-    }
-
-
-    static void CreateTemplateFile(StringBuilder sb, string outputDirectory, string prefixName, string csName) {
-        using var reader = GetStreamFromStringBuilder(sb);
-        string fileName = $"Generated.UIA.{prefixName}.{csName}";
-        WriteGeneratedStream(reader, $"{outputDirectory}\\{fileName}", LicenseHeader(fileName), "}");
-    }
-
-    private static string CreateProjectFile(string outputDirectory, string projectName) {
-        string project = """
-            <Project Sdk="Microsoft.NET.Sdk">
-            	<PropertyGroup>
-            		<TargetFrameworks>net8.0;netstandard2.0</TargetFrameworks>
-            		<ImplicitUsings>enable</ImplicitUsings>
-            		<PlatformTarget>x64</PlatformTarget>
-            		<Platforms>x64</Platforms>
-            		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-            		<Nullable>enable</Nullable>
-               		<LangVersion>latest</LangVersion>
-            		<EnableDefaultCompileItems>true</EnableDefaultCompileItems>
-            		<DebugType>full</DebugType>
-                </PropertyGroup>
-            	<PropertyGroup Condition="'$(TargetFramework)' != 'netstandard2.0'">
-            		<IsAotCompatible>true</IsAotCompatible>
-            		<EnableTrimAnalyzer>true</EnableTrimAnalyzer>
-            		<EnableAotAnalyzer>true</EnableAotAnalyzer>
-            	</PropertyGroup>
-                <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.0'">
-                    <PackageReference Include="System.Reflection.Metadata" Version="8.0.0" />
-                </ItemGroup>
-            </Project>
-                                    
-            """;
-        string projectFilePath = Path.Combine(outputDirectory, projectName);
-        if (File.Exists(projectFilePath)) {
-            Console.WriteLine($"Project file '{projectName}' already exists in '{outputDirectory}'. Skipping creation.");
-            return projectFilePath;
-        }
-        File.WriteAllText(projectFilePath, project);
-        return projectFilePath;
-    }
-
-    private static void WriteRuntimeSources(string outputDirectory) {
-        string[] RuntimeSourceNames = [
-            "Polyfill.cs",
-            "ComBehavior.cs",
-            "ComContracts.cs",
-            "ComStubOps.cs",
-            "ComStubOps.Variants.cs"
-        ];
-
-        foreach (string fileName in RuntimeSourceNames) {
-            string resourceName = $"UiaAdapter.Runtimes.{fileName}";
-            string csFileName = $"Runtime.{fileName}";
-            string generatedName = $"{outputDirectory}\\{csFileName}";
-            using StreamReader reader = GetStreamFromResource(resourceName);
-            WriteGeneratedStream(reader, generatedName, LicenseHeader(csFileName), null);
-
-        }
-    }
-}
