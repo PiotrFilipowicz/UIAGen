@@ -1,5 +1,5 @@
 //------------------------------------------------------------------------------
-// <copyright file="ComBehavior.cs" company="Piotr Filipowicz">
+// <copyright file="Polyfill.cs" company="Piotr Filipowicz">
 //     Copyright (c) 2026 Piotr Filipowicz.
 //     SPDX-License-Identifier: LGPL-3.0-or-later WITH GCC-exception-3.1
 //     Licensed under GNU LGPL v3 with Code Generation Exception.

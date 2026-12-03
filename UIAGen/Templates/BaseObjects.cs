@@ -9,6 +9,7 @@
 //     project are cryptographically signed.
 // </security>
 //------------------------------------------------------------------------------
+
 #if UIA_ADAPTER_TEMPLATE
 #nullable disable
 using System;
