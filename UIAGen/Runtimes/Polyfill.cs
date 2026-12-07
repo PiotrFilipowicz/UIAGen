@@ -55,3 +55,15 @@ namespace System.Diagnostics.CodeAnalysis
 }
 
 #endif
+
+#if !NET11_0_OR_GREATER
+namespace System.Runtime.CompilerServices {
+    [AttributeUsage(AttributeTargets.Class | AttributeTargets.Struct, AllowMultiple = false)]
+    internal sealed class UnionAttribute : Attribute {
+    }
+
+    public interface IUnion {
+        object? Value { get; }
+    }
+}
+#endif

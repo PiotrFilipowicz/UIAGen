@@ -21,6 +21,7 @@ public partial class UiaAdapterWrapper {
     internal HashSet<string> KnownExternalInterfaces { get; } = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<Guid> _preScannedTypeLibs = new();
     internal Dictionary<string, string> KnownExternalInterfaceQualifiedNames { get; } = new(StringComparer.OrdinalIgnoreCase);
+    internal Dictionary<string, string> KnownExternalEnumQualifiedNames { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     [DllImport("oleaut32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
     private static extern void LoadTypeLibEx(string szFile, REGKIND regkind, out ITypeLib pptlib);
@@ -77,6 +78,7 @@ public partial class UiaAdapterWrapper {
             if (isExternal) {
                 localExternalEnums!.Add(cleanName);
                 KnownExternalEnums.Add(cleanName);
+                KnownExternalEnumQualifiedNames.TryAdd(cleanName, $"global::{normalizedPrefix}{cleanName}");
                 KnownExternalEnums.Add($"{normalizedPrefix}{cleanName}");
             }
             else {

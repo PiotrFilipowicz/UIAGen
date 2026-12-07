@@ -26,8 +26,8 @@ namespace UiaAdapter.TemplateSyntax {
     internal sealed class ComOwnedPointer {
         internal IntPtr Pointer { get; }
         internal ComOwnedPointer(IntPtr pointer) => Pointer = pointer;
-    }
-
+    };
+       
     // =========================================================================
     // ComStub BASE CLASS (POINTER OWNERSHIP AND NATIVE AOT COM HELPERS)
     // =========================================================================
@@ -435,6 +435,8 @@ namespace UiaAdapter.TemplateSyntax {
         public static object Unwrap(object value) {
             if (value == null)
                 return null;
+            if (value is global::System.Runtime.CompilerServices.IUnion union)
+                return Unwrap(union.Value);
             if (value is ComProxy asComProxy) {
                 if (asComProxy.IsMissing)
                     return null;
@@ -450,6 +452,9 @@ namespace UiaAdapter.TemplateSyntax {
         }
 
         public static object UnwrapForMethod(object value) => Unwrap(value) ?? global::System.Type.Missing;
+
+        internal static object UnwrapUnion<TUnion>(TUnion union)
+            where TUnion : struct, global::System.Runtime.CompilerServices.IUnion => UnwrapForMethod(union.Value);
 
         public static object UnwrapInterface(object value) => Unwrap(value) ?? ComNullDispatch.Instance;
 
@@ -497,29 +502,40 @@ namespace UiaAdapter.TemplateSyntax {
             return UnwrapOutArray<T>(ComInvoker.InvokeDynamicValue(this, name, EffectiveInvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args), name);
         }
 
+        private static object UnwrapUnionValue<TValue>(TValue value) {
+            object current = value;
+            while (current is global::System.Runtime.CompilerServices.IUnion union)
+                current = union.Value;
+            return current;
+        }
+
         protected void Set<TValue>(string name, TValue value, int knownDispId) {
-            ComInvoker.SetProperty(this, name, EffectiveInvocationMode, value, ForceLateInvoke, knownDispId, TypeCacheKey);
+            object unwrapped = UnwrapUnionValue(value);
+            ComInvoker.SetProperty(this, name, EffectiveInvocationMode, unwrapped, ForceLateInvoke, knownDispId, TypeCacheKey);
         }
 
         protected void SetRef<TValue>(string name, TValue value, int knownDispId) {
-            ComInvoker.SetPropertyRef(this, name, value, EffectiveInvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey);
+            object unwrapped = UnwrapUnionValue(value);
+            ComInvoker.SetPropertyRef(this, name, unwrapped, EffectiveInvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey);
         }
 
         protected void SetAuto<TValue>(string name, TValue value, int knownDispId) {
-            bool isComReference = value is IComWrapper wrapper && wrapper.ComPointer != IntPtr.Zero;
+            object unwrapped = UnwrapUnionValue(value);
+            bool isComReference = unwrapped is IComWrapper wrapper && wrapper.ComPointer != IntPtr.Zero;
             if (isComReference)
-                ComInvoker.SetPropertyRef(this, name, value, EffectiveInvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey);
+                ComInvoker.SetPropertyRef(this, name, unwrapped, EffectiveInvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey);
             else
-                ComInvoker.SetProperty(this, name, EffectiveInvocationMode, value, ForceLateInvoke, knownDispId, TypeCacheKey);
+                ComInvoker.SetProperty(this, name, EffectiveInvocationMode, unwrapped, ForceLateInvoke, knownDispId, TypeCacheKey);
         }
 
         protected void SetIndexer<TValue>(string name, TValue value, int knownDispId, bool supportsPut, bool supportsPutRef, params object[] indices) {
             object[] args = new object[indices.Length + 1];
             for (int i = 0; i < indices.Length; i++)
                 args[i] = indices[i] ?? global::System.Type.Missing;
-            bool isComReference = value is IComWrapper wrapper && wrapper.ComPointer != IntPtr.Zero;
+            object unwrapped = UnwrapUnionValue(value);
+            bool isComReference = unwrapped is IComWrapper wrapper && wrapper.ComPointer != IntPtr.Zero;
             bool isSetRef = supportsPutRef && (!supportsPut || isComReference);
-            args[args.Length - 1] = isSetRef ? UnwrapInterface(value) : value;
+            args[args.Length - 1] = isSetRef ? UnwrapInterface(unwrapped) : unwrapped;
             ComInvoker.SetIndexer(this, name, EffectiveInvocationMode, ForceLateInvoke, knownDispId, isSetRef, TypeCacheKey, args);
         }
 
@@ -555,6 +571,126 @@ namespace UiaAdapter.TemplateSyntax {
             ComInvoker.InvokeMethodByRef(this, name, EffectiveInvocationMode, ForceLateInvoke, knownDispId, TypeCacheKey, args, byRefSpecs);
         }
 
+        protected TUnion GetUnion<TUnion>(string name, int knownDispId, Func<ComProxy, object, TUnion> converter)
+         where TUnion : struct, global::System.Runtime.CompilerServices.IUnion =>
+         UnwrapOutUnion(GetDynamicValue(name, knownDispId), name, converter);
+
+        protected TUnion InvokeUnion<TUnion>(string name, int knownDispId, Func<ComProxy, object, TUnion> converter, params object[] args)
+            where TUnion : struct, global::System.Runtime.CompilerServices.IUnion =>
+            UnwrapOutUnion(InvokeDynamicValue(name, knownDispId, args), name, converter);
+
+        protected TUnion InvokeUnionByRef<TUnion>(string name, int knownDispId, Func<ComProxy, object, TUnion> converter, object[] args, ushort[] byRefSpecs)
+            where TUnion : struct, global::System.Runtime.CompilerServices.IUnion =>
+            UnwrapOutUnion(InvokeDynamicValueByRef(name, knownDispId, args, byRefSpecs), name, converter);
+
+        internal TUnion UnwrapOutUnion<TUnion>(object raw, string name, Func<ComProxy, object, TUnion> converter)
+            where TUnion : struct, global::System.Runtime.CompilerServices.IUnion {
+            if (raw == null || (raw is ComProxy cp && cp.IsMissing))
+                return default;
+            if (raw is ComProxy cpWithValue && cpWithValue.Value != null)
+                raw = cpWithValue.Value;
+            return converter(this, raw);
+        }
+
+        internal static bool TryConvertUnionEnum<TEnum>(object raw, out TEnum result) where TEnum : struct, global::System.Enum {
+            result = default;
+            if (raw is TEnum typed) {
+                result = typed;
+                return true;
+            }
+            if (!(raw is sbyte or byte or short or ushort or int or uint or long or ulong))
+                return false;
+            try {
+                object underlying = global::System.Convert.ChangeType(
+                    raw,
+                    Enum.GetUnderlyingType(typeof(TEnum)),
+                    global::System.Globalization.CultureInfo.InvariantCulture);
+                result = (TEnum)Enum.ToObject(typeof(TEnum), underlying);
+                return true;
+            }
+            catch {
+                return false;
+            }
+        }
+
+        internal static bool TryConvertUnionNumeric<TValue>(object raw, out TValue result) where TValue : struct {
+            result = default;
+            if (!(raw is sbyte or byte or short or ushort or int or uint or long or ulong or float or double or decimal))
+                return false;
+            try {
+                result = (TValue)global::System.Convert.ChangeType(raw, typeof(TValue), global::System.Globalization.CultureInfo.InvariantCulture);
+                return true;
+            }
+            catch {
+                return false;
+            }
+        }
+
+        internal bool TryUnwrapOutArray<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TElement>(
+            object raw, string name, out TElement[] result) {
+            result = null;
+            if (!(raw is Array || (raw is ComProxy cp && cp.Value is Array)))
+                return false;
+            try {
+                result = UnwrapOutArray<TElement>(raw, name);
+                return true;
+            }
+            catch {
+                return false;
+            }
+        }
+
+        internal static bool TryConvertUnionMatrix<TElement>(object raw, out TElement[,] result) {
+            result = null;
+            if (raw is TElement[,] typed) {
+                result = typed;
+                return true;
+            }
+            if (!(raw is Array array) || array.Rank != 2)
+                return false;
+
+            int rowLower = array.GetLowerBound(0);
+            int colLower = array.GetLowerBound(1);
+            int rows = array.GetLength(0);
+            int cols = array.GetLength(1);
+            var converted = new TElement[rows, cols];
+            for (int r = 0; r < rows; r++) {
+                for (int c = 0; c < cols; c++) {
+                    object item = array.GetValue(rowLower + r, colLower + c);
+                    if (item == null || item is DBNull) {
+                        converted[r, c] = default;
+                    }
+                    else if (item is TElement typedItem) {
+                        converted[r, c] = typedItem;
+                    }
+                    else if (typeof(TElement) == typeof(string)) {
+                        converted[r, c] = (TElement)(object)(item is ComProxy cp ? (cp.IsMissing ? string.Empty : cp.ToString()) : item.ToString() ?? string.Empty);
+                    }
+                    else if (typeof(TElement) == typeof(object)) {
+                        converted[r, c] = (TElement)item;
+                    }
+                    else if (typeof(TElement).IsValueType) {
+                        try {
+                            object scalar = item is ComProxy scalarCp ? scalarCp.Value : item;
+                            if (scalar == null)
+                                return false;
+                            converted[r, c] = typeof(TElement).IsEnum
+                                ? (TElement)Enum.ToObject(typeof(TElement), global::System.Convert.ChangeType(scalar, Enum.GetUnderlyingType(typeof(TElement)), global::System.Globalization.CultureInfo.InvariantCulture))
+                                : (TElement)global::System.Convert.ChangeType(scalar, typeof(TElement), global::System.Globalization.CultureInfo.InvariantCulture);
+                        }
+                        catch {
+                            return false;
+                        }
+                    }
+                    else {
+                        return false;
+                    }
+                }
+            }
+            result = converted;
+            return true;
+        }
+        
         protected object UnwrapOutDynamic(object raw) {
             if (raw == null)
                 return InheritTracker(Missing());

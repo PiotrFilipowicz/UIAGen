@@ -22,7 +22,8 @@ internal static class CanonicalTypeNames {
         HashSet<string> externalInterfaces, HashSet<string> externalEnums) {
         if (string.IsNullOrWhiteSpace(typeName))
             return typeName;
-
+        if (typeName.Contains('<'))
+            return typeName;
         string suffix = typeName.EndsWith("?") ? "?" : "";
         string clean = typeName.TrimEnd('?');
 

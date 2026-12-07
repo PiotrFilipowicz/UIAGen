@@ -34,6 +34,10 @@
 		<EmbeddedResource Include="Templates\*.cs" LogicalName="UiaAdapter.Templates.%(Filename)%(Extension)" />
 		<EmbeddedResource Include="Runtimes\*.cs" LogicalName="UiaAdapter.Runtimes.%(Filename)%(Extension)" />
 	</ItemGroup>
+
+	<ItemGroup>
+	  <Compile Remove="Templates\ComUnions.cs" />
+	</ItemGroup>
 	<!--
 	  <Target Name="RunUiaAdapterAfterBuild" AfterTargets="Build" Condition="'$(SkipUiaAdapterGeneration)' != 'true' and Exists('$(TargetDir)$(AssemblyName).exe')">
 		<Message Text="Uruchamianie generatora po kompilacji: $(TargetDir)$(AssemblyName).exe" Importance="high" />

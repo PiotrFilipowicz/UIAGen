@@ -248,16 +248,29 @@ public class {{safeTypeName}}{{inheritance}} {
 
         if ((collectionType is CollectionType.none or CollectionType.raw) && (indexerHasGet || indexerHasSet)) {
             string cleanIndexerType = GetCanonicalTypeName(indexerWrapRet.TrimEnd('?'));
+            bool isUnionIndexer = false;
+            List<string>? unionIndexerCases = null;
+            if (IsTargetReturnType(cleanIndexerType) || cleanIndexerType == "ComProxy") {
+                if (TryGetObjectReturnUnionSpec(currentTypeLibName, baseName, "Item", out string unionIndexerDecl, out unionIndexerCases)) {
+                    isUnionIndexer = true;
+                    cleanIndexerType = unionIndexerDecl;
+                }
+                else if (TryGetObjectReturnTypeOverride(currentTypeLibName, baseName, "Item", out string overrideIndexerType)) {
+                    cleanIndexerType = GetCanonicalTypeName(overrideIndexerType).TrimEnd('?');
+                }
+            }
+
             string cleanIndexerNoGlobal = cleanIndexerType.StartsWith("global::", StringComparison.Ordinal)
                 ? cleanIndexerType[8..]
                 : cleanIndexerType;
-            bool isIndexerExternal = cleanIndexerNoGlobal.Contains('.');
-            bool isIndexerString = cleanIndexerType == "string";
-            bool isIndexerDynamicObject = cleanIndexerType == "object";
-            bool isIndexerEnum = isIndexerExternal
+            bool isIndexerExternal = !isUnionIndexer && cleanIndexerNoGlobal.Contains('.');
+            bool isIndexerString = !isUnionIndexer && cleanIndexerType == "string";
+            bool isIndexerDynamicObject = !isUnionIndexer && cleanIndexerType == "object";
+            bool isIndexerEnum = !isUnionIndexer && (isIndexerExternal
                 ? (KnownExternalEnums.Contains(cleanIndexerNoGlobal) || KnownExternalEnums.Contains(cleanIndexerType))
-                : KnownEnums.Contains(cleanIndexerType);
-            string indexerDeclType = isIndexerString ? "string" :
+                : KnownEnums.Contains(cleanIndexerType));
+            string indexerDeclType = isUnionIndexer ? cleanIndexerType :
+                                     isIndexerString ? "string" :
                                      isIndexerDynamicObject ? "object" :
                                      isIndexerEnum ? QualifyType(cleanIndexerType) :
                                      (cleanIndexerType == "ComProxy" || cleanIndexerType == "void") ? QualifyType("ComProxy") : QualifyType(cleanIndexerType);
@@ -266,13 +279,15 @@ public class {{safeTypeName}}{{inheritance}} {
             bool isTwoDimensional = indexerParamCount >= 2;
             string indexerParameters = isTwoDimensional ? "object row, object column = default!" : "object index";
             string indexerArguments = isTwoDimensional ? "row, column" : "index";
-            string indexerGetExpression = isIndexerString
-                ? $"InvokeString(\"Item\", 0, {indexerArguments})"
-                : isIndexerDynamicObject
-                    ? $"InvokeDynamicValue(\"Item\", 0, {indexerArguments})"
-                    : isIndexerEnum || IsPrimitiveType(cleanIndexerType)
-                        ? $"InvokeValue<{indexerDeclType}>(\"Item\", 0, {indexerArguments})"
-                        : $"InvokeWrapper<{target}>(\"Item\", 0, {indexerArguments})";
+            string indexerGetExpression = isUnionIndexer
+                ? $"InvokeUnion(\"Item\", 0, {BuildUnionReturnConverter(indexerDeclType, unionIndexerCases!, "Item")}, {indexerArguments})"
+                : isIndexerString
+                    ? $"InvokeString(\"Item\", 0, {indexerArguments})"
+                    : isIndexerDynamicObject
+                        ? $"InvokeDynamicValue(\"Item\", 0, {indexerArguments})"
+                        : isIndexerEnum || IsPrimitiveType(cleanIndexerType)
+                            ? $"InvokeValue<{indexerDeclType}>(\"Item\", 0, {indexerArguments})"
+                            : $"InvokeWrapper<{target}>(\"Item\", 0, {indexerArguments})";
             string indexerGetter = indexerHasGet switch {
                 true => $"        get => {indexerGetExpression};{Environment.NewLine}",
                 false => string.Empty
@@ -312,6 +327,20 @@ public class {{safeTypeName}}{{inheritance}} {
                 wrapType = "object";
 
             string cleanWrapType = wrapType.TrimEnd('?');
+            bool isUnionProp = false;
+            List<string>? unionPropCases = null;
+            if (IsTargetReturnType(cleanWrapType) || cleanWrapType == "ComProxy") {
+                if (TryGetObjectReturnUnionSpec(currentTypeLibName, baseName, prop.Name, out string unionPropDecl, out unionPropCases)) {
+                    isUnionProp = true;
+                    wrapType = unionPropDecl;
+                    cleanWrapType = unionPropDecl;
+                }
+                else if (TryGetObjectReturnTypeOverride(currentTypeLibName, baseName, prop.Name, out string overridePropType)) {
+                    wrapType = GetCanonicalTypeName(overridePropType);
+                    cleanWrapType = wrapType.TrimEnd('?');
+                }
+            }
+
             bool isCollectionCount = collectionType is not CollectionType.none and not CollectionType.raw &&
                 propIdentifier.Equals("Count", StringComparison.Ordinal);
             string newMod = isCollectionCount
@@ -320,36 +349,37 @@ public class {{safeTypeName}}{{inheritance}} {
             string cleanWrapNoGlobal = cleanWrapType.StartsWith("global::", StringComparison.Ordinal)
                 ? cleanWrapType[8..]
                 : cleanWrapType;
-            bool isQualifiedExternal = cleanWrapNoGlobal.Contains('.');
+            bool isQualifiedExternal = !isUnionProp && cleanWrapNoGlobal.Contains('.');
             string typeNameWithoutNs = isQualifiedExternal ? cleanWrapNoGlobal.Split('.').Last() : cleanWrapNoGlobal;
             if (typeNameWithoutNs.StartsWith("I") && typeNameWithoutNs.Length > 1 && char.IsUpper(typeNameWithoutNs[1])) {
                 typeNameWithoutNs = GetBaseName(typeNameWithoutNs);
             }
 
-            bool isStringProp = cleanWrapType == "string";
+            bool isStringProp = !isUnionProp && cleanWrapType == "string";
 
-            bool isEnumProp = isQualifiedExternal
+            bool isEnumProp = !isUnionProp && (isQualifiedExternal
                 ? (KnownExternalEnums.Contains(cleanWrapNoGlobal) || KnownExternalEnums.Contains(cleanWrapType))
-                : KnownEnums.Contains(cleanWrapType);
+                : KnownEnums.Contains(cleanWrapType));
 
-            bool isKnownWrapper = isQualifiedExternal
+            bool isKnownWrapper = !isUnionProp && (isQualifiedExternal
                 ? (KnownExternalInterfaces.Contains(cleanWrapNoGlobal) || KnownExternalInterfaces.Contains(cleanWrapType))
-                : (KnownInterfaces.Contains(cleanWrapType) || KnownInterfaces.Contains(typeNameWithoutNs));
-            bool isComProxyProp = cleanWrapType == "ComProxy";
-            bool isDynamicObjectProp = cleanWrapType == "object";
-            bool isCollectionProp = cleanWrapType.Contains("ComProxies") || cleanWrapType.Contains("Objects<");
-            bool isExternalType = cleanWrapType.StartsWith("global::") || cleanWrapType.Contains('.');
+                : (KnownInterfaces.Contains(cleanWrapType) || KnownInterfaces.Contains(typeNameWithoutNs)));
+            bool isComProxyProp = !isUnionProp && cleanWrapType == "ComProxy";
+            bool isDynamicObjectProp = !isUnionProp && cleanWrapType == "object";
+            bool isCollectionProp = !isUnionProp && (cleanWrapType.Contains("ComProxies") || cleanWrapType.Contains("Objects<"));
+            bool isExternalType = !isUnionProp && (cleanWrapType.StartsWith("global::") || cleanWrapType.Contains('.'));
 
-            bool isWrapperOrCollection = !isStringProp && !isEnumProp && !isDynamicObjectProp && (isKnownWrapper || isComProxyProp || isCollectionProp || isExternalType || !IsPrimitiveType(cleanWrapType));
+            bool isWrapperOrCollection = !isUnionProp && !isStringProp && !isEnumProp && !isDynamicObjectProp && (isKnownWrapper || isComProxyProp || isCollectionProp || isExternalType || !IsPrimitiveType(cleanWrapType));
 
-            string propDeclType = isStringProp ? "string" :
+            string propDeclType = isUnionProp ? cleanWrapType :
+                                  isStringProp ? "string" :
                                   isDynamicObjectProp ? "object" :
                                   isEnumProp ? QualifyType(cleanWrapType) :
                                   isComProxyProp ? QualifyType("ComProxy") :
                                   isCollectionProp ? QualifyType(cleanWrapType) : QualifyType(cleanWrapType);
 
             bool isBlacklisted = IsDebuggerBlacklisted(baseName, prop.Name);
-            bool isComplexType = !IsPrimitiveType(cleanWrapType) && !isStringProp && !isEnumProp;
+            bool isComplexType = isUnionProp || (!IsPrimitiveType(cleanWrapType) && !isStringProp && !isEnumProp);
 
             if (isComplexType || isBlacklisted) {
                 AppendLine("    [global::System.Diagnostics.DebuggerBrowsable(global::System.Diagnostics.DebuggerBrowsableState.Collapsed)]");
@@ -359,7 +389,15 @@ public class {{safeTypeName}}{{inheritance}} {
             string getterExpression;
             string? directGetterExpression = null;
 
-            if (isStringProp) {
+            if (isUnionProp) {
+                propertyType = cleanWrapType;
+                string converter = BuildUnionReturnConverter(propertyType, unionPropCases!, propComName);
+                getterExpression = isBlacklisted
+                    ? $"default({propertyType})"
+                    : $"GetUnion(\"{propComName}\", {prop.DispId}, {converter})";
+                directGetterExpression = $"GetUnion(\"{propComName}\", {prop.DispId}, {converter})";
+            }
+            else if (isStringProp) {
                 propertyType = "string";
                 getterExpression = isBlacklisted
                     ? "\"[Property excluded from automatic debugger evaluation]\""
@@ -436,43 +474,52 @@ public class {{safeTypeName}}{{inheritance}} {
 
             string wrapRet = GetCanonicalTypeName(ResolveWrapperTypeName(fn.RawReturnType, fn.Name));
             string cleanWrapRet = wrapRet.TrimEnd('?');
-            if ((IsTargetReturnType(cleanWrapRet) || cleanWrapRet == "ComProxy") &&
-                TryGetObjectReturnTypeOverride(currentTypeLibName, baseName, fn.Name, out string? overrideRetType)) {
-                wrapRet = GetCanonicalTypeName(overrideRetType!);
-                cleanWrapRet = wrapRet.TrimEnd('?');
+            bool isUnionRet = false;
+            List<string>? unionRetCases = null;
+            if (IsTargetReturnType(cleanWrapRet) || cleanWrapRet == "ComProxy") {
+                if (TryGetObjectReturnUnionSpec(currentTypeLibName, baseName, fn.Name, out string unionDeclType, out unionRetCases)) {
+                    isUnionRet = true;
+                    wrapRet = unionDeclType;
+                    cleanWrapRet = unionDeclType;
+                }
+                else if (TryGetObjectReturnTypeOverride(currentTypeLibName, baseName, fn.Name, out string? overrideRetType)) {
+                    wrapRet = GetCanonicalTypeName(overrideRetType!);
+                    cleanWrapRet = wrapRet.TrimEnd('?');
+                }
             }
 
             string cleanWrapRetNoGlobal = cleanWrapRet.StartsWith("global::", StringComparison.Ordinal)
                 ? cleanWrapRet[8..]
                 : cleanWrapRet;
-            bool isQualifiedExternalRet = cleanWrapRetNoGlobal.Contains('.');
+            bool isQualifiedExternalRet = !isUnionRet && cleanWrapRetNoGlobal.Contains('.');
             string retTypeNameWithoutNs = isQualifiedExternalRet ? cleanWrapRetNoGlobal.Split('.').Last() : cleanWrapRetNoGlobal;
             if (retTypeNameWithoutNs.StartsWith("I") && retTypeNameWithoutNs.Length > 1 && char.IsUpper(retTypeNameWithoutNs[1])) {
                 retTypeNameWithoutNs = GetBaseName(retTypeNameWithoutNs);
             }
 
-            bool isVoidRet = cleanWrapRet == "void";
-            bool isStringRet = cleanWrapRet == "string";
-            bool isDynamicObjectRet = cleanWrapRet == "object";
-            bool isArrayRet = cleanWrapRet.EndsWith("[]", StringComparison.Ordinal);
+            bool isVoidRet = !isUnionRet && cleanWrapRet == "void";
+            bool isStringRet = !isUnionRet && cleanWrapRet == "string";
+            bool isDynamicObjectRet = !isUnionRet && cleanWrapRet == "object";
+            bool isArrayRet = !isUnionRet && cleanWrapRet.EndsWith("[]", StringComparison.Ordinal);
 
-            bool isEnumFnRet = isQualifiedExternalRet
+            bool isEnumFnRet = !isUnionRet && (isQualifiedExternalRet
                 ? (KnownExternalEnums.Contains(cleanWrapRetNoGlobal) || KnownExternalEnums.Contains(cleanWrapRet))
-                : KnownEnums.Contains(cleanWrapRet);
+                : KnownEnums.Contains(cleanWrapRet));
 
-            bool isKnownWrapperRet = isQualifiedExternalRet
+            bool isKnownWrapperRet = !isUnionRet && (isQualifiedExternalRet
                 ? (KnownExternalInterfaces.Contains(cleanWrapRetNoGlobal) || KnownExternalInterfaces.Contains(cleanWrapRet))
-                : (KnownInterfaces.Contains(cleanWrapRet) || KnownInterfaces.Contains(retTypeNameWithoutNs));
-            bool isComProxyRet = cleanWrapRet == "ComProxy";
-            bool isCollectionRet = cleanWrapRet.Contains("ComProxies") || cleanWrapRet.Contains("Objects<");
-            bool isExternalRet = cleanWrapRet.StartsWith("global::") || cleanWrapRet.Contains('.');
+                : (KnownInterfaces.Contains(cleanWrapRet) || KnownInterfaces.Contains(retTypeNameWithoutNs)));
+            bool isComProxyRet = !isUnionRet && cleanWrapRet == "ComProxy";
+            bool isCollectionRet = !isUnionRet && (cleanWrapRet.Contains("ComProxies") || cleanWrapRet.Contains("Objects<"));
+            bool isExternalRet = !isUnionRet && (cleanWrapRet.StartsWith("global::") || cleanWrapRet.Contains('.'));
             bool isCollectionItemLookup = IsTypedCollection(collectionType) &&
                 (fn.Name.Equals("ItemByID", StringComparison.OrdinalIgnoreCase) ||
                  fn.Name.Equals("ItemByName", StringComparison.OrdinalIgnoreCase));
 
-            bool isWrapperOrCollectionRet = !isVoidRet && !isStringRet && !isDynamicObjectRet && !isArrayRet && !isEnumFnRet && (isKnownWrapperRet || isComProxyRet || isCollectionRet || isExternalRet || !IsPrimitiveType(cleanWrapRet));
+            bool isWrapperOrCollectionRet = !isUnionRet && !isVoidRet && !isStringRet && !isDynamicObjectRet && !isArrayRet && !isEnumFnRet && (isKnownWrapperRet || isComProxyRet || isCollectionRet || isExternalRet || !IsPrimitiveType(cleanWrapRet));
 
-            string methodDeclRet = isVoidRet ? "void" :
+            string methodDeclRet = isUnionRet ? cleanWrapRet :
+                                   isVoidRet ? "void" :
                                    isStringRet ? "string" :
                                    isDynamicObjectRet ? "object" :
                                    isArrayRet ? $"{QualifyType(cleanWrapRet[..^2])}[]" :
@@ -675,7 +722,11 @@ public class {{safeTypeName}}{{inheritance}} {
                         }
 
                         string invokeExpr;
-                        if (isStringRet) {
+                        if (isUnionRet) {
+                            string converter = BuildUnionReturnConverter(methodDeclRet, unionRetCases!, fnComName);
+                            invokeExpr = $"InvokeUnionByRef<{methodDeclRet}>(\"{fnComName}\", {fn.DispId}, {converter}, {argsLocal}, {specsArrayExpr})";
+                        }
+                        else if (isStringRet) {
                             invokeExpr = $"InvokeStringByRef(\"{fnComName}\", {fn.DispId}, {argsLocal}, {specsArrayExpr})";
                         }
                         else if (isDynamicObjectRet) {
@@ -716,6 +767,11 @@ public class {{safeTypeName}}{{inheritance}} {
                                 }
                             """
                             : $"    public {methodSignature} => InvokeVoid(\"{fnComName}\", {fn.DispId}{lateArgsStrWithComma});";
+                    }
+
+                    if (isUnionRet) {
+                        string converter = BuildUnionReturnConverter(methodDeclRet, unionRetCases!, fnComName);
+                        return $"    public {methodSignature} => InvokeUnion<{methodDeclRet}>(\"{fnComName}\", {fn.DispId}, {converter}{lateArgsStrWithComma});";
                     }
 
                     if (isStringRet) {
@@ -768,6 +824,83 @@ public class {{safeTypeName}}{{inheritance}} {
         }
 
         """);
+    }
+
+    private string BuildUnionReturnConverter(string unionDeclType, IReadOnlyList<string> caseTypes, string memberName) {
+        string escapedMember = memberName.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
+        string expectedList = string.Join(" | ", caseTypes).Replace("\"", "\\\"", StringComparison.Ordinal);
+        string comProxyType = $"global::{RootNamespace}.ComProxy";
+
+        var specificExact = new List<string>();
+        var fallbackExact = new List<string>();
+        var enumChecks = new List<string>();
+        var arrayChecks = new List<string>();
+        var matrixChecks = new List<string>();
+        var numericChecks = new List<string>();
+        var wrapperCandidates = new List<string>();
+        bool hasComProxyFallback = false;
+        bool hasObjectFallback = false;
+
+        int idx = 0;
+        foreach (string caseType in caseTypes) {
+            int currentIdx = idx++;
+            string exactVar = $"__e{currentIdx}";
+            string coerceVar = $"__k{currentIdx}";
+
+            if (caseType == "object") {
+                hasObjectFallback = true;
+                continue;
+            }
+
+            if (caseType == comProxyType) {
+                hasComProxyFallback = true;
+                fallbackExact.Add($"if (__raw is {caseType} {exactVar}) return new {unionDeclType}({exactVar});");
+                continue;
+            }
+
+            specificExact.Add($"if (__raw is {caseType} {exactVar}) return new {unionDeclType}({exactVar});");
+
+            if (caseType.EndsWith("[]", StringComparison.Ordinal)) {
+                string elem = caseType[..^2];
+                arrayChecks.Add($"if (__self.TryUnwrapOutArray<{elem}>(__raw, \"{escapedMember}\", out var {coerceVar})) return new {unionDeclType}({coerceVar});");
+            }
+            else if (caseType.EndsWith("[,]", StringComparison.Ordinal)) {
+                string elem = caseType[..^3];
+                matrixChecks.Add($"if ({comProxyType}.TryConvertUnionMatrix<{elem}>(__raw, out var {coerceVar})) return new {unionDeclType}({coerceVar});");
+            }
+            else if (IsKnownEnumType(caseType)) {
+                enumChecks.Add($"if ({comProxyType}.TryConvertUnionEnum<{caseType}>(__raw, out var {coerceVar})) return new {unionDeclType}({coerceVar});");
+            }
+            else if (caseType is "sbyte" or "byte" or "short" or "ushort" or "int" or "uint" or "long" or "ulong" or "float" or "double" or "decimal") {
+                numericChecks.Add($"if ({comProxyType}.TryConvertUnionNumeric<{caseType}>(__raw, out var {coerceVar})) return new {unionDeclType}({coerceVar});");
+            }
+            else if (caseType is not ("bool" or "string" or "char" or "global::System.DateTime" or "global::System.Guid")) {
+                wrapperCandidates.Add(caseType);
+            }
+        }
+
+        var steps = new List<string>();
+        steps.AddRange(specificExact);
+        steps.AddRange(enumChecks);
+        steps.AddRange(arrayChecks);
+        steps.AddRange(matrixChecks);
+        steps.AddRange(numericChecks);
+        if (wrapperCandidates.Count == 1 && !hasComProxyFallback) {
+            string singleWrapper = wrapperCandidates[0];
+            steps.Add($"if (__raw is {comProxyType} || global::UiaAdapter.ComRuntime.ComStubOps.IsComObject(__raw)) return new {unionDeclType}(__self.Wrap<{singleWrapper}>(__raw));");
+        }
+        steps.AddRange(fallbackExact);
+        if (hasComProxyFallback) {
+            steps.Add($"if (global::UiaAdapter.ComRuntime.ComStubOps.IsComObject(__raw)) return new {unionDeclType}(__self.Wrap<{comProxyType}>(__raw));");
+        }
+        if (hasObjectFallback) {
+            steps.Add($"return new {unionDeclType}((object)__raw);");
+        }
+        else {
+            steps.Add($"throw new global::System.InvalidCastException($\"Cannot convert COM return value of '{{__raw.GetType().FullName}}' from '{escapedMember}' to {expectedList}.\");");
+        }
+
+        return $"static (__self, __raw) => {{ {string.Join(" ", steps)} }}";
     }
 
     private static string UnindentFourSpaces(string text) {

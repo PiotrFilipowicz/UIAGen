@@ -55,6 +55,19 @@ internal sealed class ObjectOverrideRegistry {
                     string.IsNullOrWhiteSpace(transform.ReturnType)) {
                     throw new InvalidOperationException($"Override '{profile}.{method}' requires an explicit return type.");
                 }
+                if (transform.ReturnKind == ObjectParamKind.Union) {
+                    if (transform.ReturnUnionTypes is null || transform.ReturnUnionTypes.Count < 2) {
+                        throw new InvalidOperationException($"Override '{profile}.{method}' requires at least 2 return union case types.");
+                    }
+                    if (transform.ReturnUnionTypes.Count > 9) {
+                        throw new InvalidOperationException($"Override '{profile}.{method}' supports at most 9 return union case types.");
+                    }
+                    foreach (string caseType in transform.ReturnUnionTypes) {
+                        if (string.IsNullOrWhiteSpace(caseType)) {
+                            throw new InvalidOperationException($"Override '{profile}.{method}' contains an empty return union case type.");
+                        }
+                    }
+                }
                 if (transform.Params is null)
                     continue;
                 foreach (var (parameter, specification) in transform.Params) {
@@ -63,6 +76,19 @@ internal sealed class ObjectOverrideRegistry {
                     if (specification.Kind is (ObjectParamKind.OptionalEnum or ObjectParamKind.Wrapper) &&
                         string.IsNullOrWhiteSpace(specification.TypeName)) {
                         throw new InvalidOperationException($"Override '{profile}.{method}.{parameter}' requires an explicit type.");
+                    }
+                    if (specification.Kind == ObjectParamKind.Union) {
+                        if (specification.UnionTypes is null || specification.UnionTypes.Count < 2) {
+                            throw new InvalidOperationException($"Override '{profile}.{method}.{parameter}' requires at least 2 union case types.");
+                        }
+                        if (specification.UnionTypes.Count > 9) {
+                            throw new InvalidOperationException($"Override '{profile}.{method}.{parameter}' supports at most 9 union case types.");
+                        }
+                        foreach (string caseType in specification.UnionTypes) {
+                            if (string.IsNullOrWhiteSpace(caseType)) {
+                                throw new InvalidOperationException($"Override '{profile}.{method}.{parameter}' contains an empty union case type.");
+                            }
+                        }
                     }
                 }
             }

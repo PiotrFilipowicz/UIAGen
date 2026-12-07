@@ -33,8 +33,8 @@ public partial class UiaAdapterWrapper {
             ["ScaleEntity"] = new(("BasePoint", ObjectParamKind.DoubleArray)),
             ["TransformBy"] = new(("TransformationMatrix", ObjectParamKind.DoubleMatrix)),
             ["GetBoundingBox"] = new(("MinPoint", ObjectParamKind.DoubleArray), ("MaxPoint", ObjectParamKind.DoubleArray)),
-            ["IntersectWith"] = new(ObjectParamKind.DoubleArray),
-
+            ["IntersectWith"] = new ObjectMethodTransform(ObjectParamKind.DoubleArray)
+                .WithUnions(("IntersectObject", ["AcadEntity", "ComProxy"])),
             // --- XData / XRecord ---
             ["GetXData"] = new(("XDataType", ObjectParamKind.ShortArray), ("XDataValue", ObjectParamKind.ObjectArray)),
             ["SetXData"] = new(("XDataType", ObjectParamKind.ShortArray), ("XDataValue", ObjectParamKind.ObjectArray)),
@@ -219,6 +219,44 @@ public partial class UiaAdapterWrapper {
             ["GetPlotDeviceNames"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.StringArray),
             ["GetPlotStyleTableNames"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.StringArray),
             ["ListArx"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.StringArray),
+            ["SetValue"] = new ObjectMethodTransform().WithUnions(("Value", ["string", "int", "double", "global::System.DateTime"])),
+            ["SetCellValue"] = new ObjectMethodTransform().WithUnions(("Value", ["string", "int", "double", "global::System.DateTime"])),
+
+            ["GetVariable"] = new ObjectMethodTransform().WithReturnUnion("short", "int", "double", "string", "double[]"),
+            ["AcadTable.GetCellValue"] = new ObjectMethodTransform().WithReturnUnion("string", "int", "double", "global::System.DateTime", "double[]", "byte[]"),
+            ["AcadTable.GetValue"] = new ObjectMethodTransform().WithReturnUnion("string", "int", "double", "global::System.DateTime", "double[]", "byte[]"),
+            ["AcadDynamicBlockReferenceProperty.Value"] = new ObjectMethodTransform().WithReturnUnion("double", "string", "short", "int", "double[]"),
+            ["AcadDynamicBlockReferenceProperty.AllowedValues"] = new ObjectMethodTransform().WithReturnUnion("double[]", "string[]"),
+            // --- Właściwości punktowe / wektorowe / współrzędne (Variant -> double[]) ---
+            ["Center"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleArray),
+            ["Normal"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleArray),
+            ["StartPoint"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleArray),
+            ["EndPoint"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleArray),
+            ["InsertionPoint"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleArray),
+            ["TextAlignmentPoint"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleArray),
+            ["Coordinates"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleArray),
+            ["ControlPoints"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleArray),
+            ["FitPoints"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleArray),
+            ["Knots"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleArray),
+            ["Weights"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleArray),
+            ["StartTangent"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleArray),
+            ["EndTangent"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleArray),
+            ["MajorAxis"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleArray),
+            ["MinorAxis"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleArray),
+            ["Origin"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleArray),
+            ["BasePoint"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleArray),
+            ["DirectionVector"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleArray),
+            ["XVector"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleArray),
+            ["YVector"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleArray),
+            ["Target"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleArray),
+            ["Direction"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleArray),
+
+            // --- Zmienne systemowe (odpowiednik GetVariable) i kolekcje ---
+            ["SetVariable"] = new ObjectMethodTransform().WithUnions(("Value", ["short", "int", "double", "string", "double[]"])),
+            ["Item"] = new ObjectMethodTransform().WithUnions(("Index", ["int", "string"])),
+
+            // Po dodaniu obsługi DoubleMatrix w TryGetObjectReturnTypeOverride:
+            ["AcadUCS.GetUCSMatrix"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleMatrix),
         },
 
         ["Office"] = new(StringComparer.OrdinalIgnoreCase) {
@@ -417,13 +455,12 @@ public partial class UiaAdapterWrapper {
             ["Word.Unprotect"] = new(("Password", ObjectParamKind.OptionalString)),
             ["Word.CheckIn"] = new(("Comments", ObjectParamKind.OptionalString)),
             ["Word.CheckInWithVersion"] = new ObjectMethodTransform(("Comments", ObjectParamKind.OptionalString)).WithEnums(("VersionType", "WdCheckInVersionType")),
-            ["Word.InsertFile"] = new(("ConfirmConversions", ObjectParamKind.OptionalBool), ("Link", ObjectParamKind.OptionalBool), ("Attachment", ObjectParamKind.OptionalBool)),
-            ["Word.InsertBreak"] = new ObjectMethodTransform().WithEnums(("Type", "WdBreakType")),
+            ["Word.InsertFile"] = new ObjectMethodTransform(("ConfirmConversions", ObjectParamKind.OptionalBool), ("Link", ObjectParamKind.OptionalBool), ("Attachment", ObjectParamKind.OptionalBool))
+                .WithUnions(("Range", ["Range", "string"])), ["Word.InsertBreak"] = new ObjectMethodTransform().WithEnums(("Type", "WdBreakType")),
             ["Word.Compare"] = new ObjectMethodTransform(("AuthorName", ObjectParamKind.OptionalString), ("DetectFormatChanges", ObjectParamKind.OptionalBool), ("IgnoreAllComparisonWarnings", ObjectParamKind.OptionalBool), ("AddToRecentFiles", ObjectParamKind.OptionalBool), ("RemovePersonalInformation", ObjectParamKind.OptionalBool), ("RemoveDateAndTime", ObjectParamKind.OptionalBool))
                 .WithEnums(("CompareTarget", "WdCompareTarget")),
             ["Word.Tables.Add"] = new ObjectMethodTransform().WithEnums(("DefaultTableBehavior", "WdDefaultTableBehavior"), ("AutoFitBehavior", "WdAutoFitBehavior")),
             ["Word.PointsToPixels"] = new(("fVertical", ObjectParamKind.OptionalBool)),
-            ["Word.PixelsToPoints"] = new(("fVertical", ObjectParamKind.OptionalBool)),
             ["Word.SortByHeadings"] = new ObjectMethodTransform(
                 ("CaseSensitive", ObjectParamKind.OptionalBool),
                 ("BidiSort", ObjectParamKind.OptionalBool),
@@ -590,7 +627,84 @@ public partial class UiaAdapterWrapper {
             ["Word.ConvertNumbersToText"] = new ObjectMethodTransform().WithEnums(("NumberType", "WdNumberType")),
             ["Word.CountNumberedItems"] = new ObjectMethodTransform(("Level", ObjectParamKind.OptionalInt)).WithEnums(("NumberType", "WdNumberType")),
             ["Word.Selection.InsertCells"] = new ObjectMethodTransform().WithEnums(("ShiftCells", "WdInsertCells")),
-            ["Word.Chart.Axes"] = new ObjectMethodTransform().WithEnums(("Type", "XlAxisType")),
+            ["Word.Chart.Axes"] = new ObjectMethodTransform().WithEnums(("Type", "XlAxisType")).WithReturnUnion("Axes", "Axis"),
+            ["Word.Shapes.Range"] = new ObjectMethodTransform().WithUnions(("Index", ["int", "string", "int[]", "string[]"])),
+            ["Word.Bookmarks.Add"] = new ObjectMethodTransform().WithWrappers(("Range", "Range")),
+            ["Word.InlineShapes.AddPicture"] = new ObjectMethodTransform(("LinkToFile", ObjectParamKind.OptionalBool), ("SaveWithDocument", ObjectParamKind.OptionalBool))
+                .WithWrappers(("Range", "Range")),
+            ["Word.PasteSpecial"] = new ObjectMethodTransform(("Link", ObjectParamKind.OptionalBool), ("DisplayAsIcon", ObjectParamKind.OptionalBool), ("IconFileName", ObjectParamKind.OptionalString), ("IconLabel", ObjectParamKind.OptionalString))
+                .WithUnions(("DataType", ["WdPasteDataType", "int"])),
+            ["Word.Information"] = new ObjectMethodTransform().WithReturnUnion("bool", "int", "double"),
+            ["Word.Hyperlinks.Add"] = new ObjectMethodTransform(
+    ("Address", ObjectParamKind.OptionalString),
+    ("SubAddress", ObjectParamKind.OptionalString),
+    ("ScreenTip", ObjectParamKind.OptionalString),
+    ("TextToDisplay", ObjectParamKind.OptionalString),
+    ("Target", ObjectParamKind.OptionalString))
+    .WithUnions(("Anchor", ["Range", "Shape"])),
+            ["Word.Fields.Add"] = new ObjectMethodTransform(
+    ("Text", ObjectParamKind.OptionalString),
+    ("PreserveFormatting", ObjectParamKind.OptionalBool))
+    .WithUnions(("Type", ["WdFieldType", "int"])),
+            ["Word.ContentControls.Add"] = new ObjectMethodTransform()
+    .WithWrappers(("Range", "Range")),
+            ["Word.MailMerge.OpenDataSource"] = new ObjectMethodTransform(
+    ("ConfirmConversions", ObjectParamKind.OptionalBool),
+    ("ReadOnly", ObjectParamKind.OptionalBool),
+    ("LinkToSource", ObjectParamKind.OptionalBool),
+    ("AddToRecentFiles", ObjectParamKind.OptionalBool),
+    ("PasswordDocument", ObjectParamKind.OptionalString),
+    ("PasswordTemplate", ObjectParamKind.OptionalString),
+    ("Revert", ObjectParamKind.OptionalBool),
+    ("WritePasswordDocument", ObjectParamKind.OptionalString),
+    ("WritePasswordTemplate", ObjectParamKind.OptionalString),
+    ("Connection", ObjectParamKind.OptionalString),
+    ("SQLStatement", ObjectParamKind.OptionalString),
+    ("SQLStatement1", ObjectParamKind.OptionalString),
+    ("OpenExclusive", ObjectParamKind.OptionalBool))
+    .WithEnums(("Format", "WdOpenFormat"), ("SubType", "WdMergeSubType")),
+            ["Word.MailMerge.Execute"] = new(("Pause", ObjectParamKind.OptionalBool)),
+            ["Word.TablesOfContents.Add"] = new(
+    ("UseHeadingStyles", ObjectParamKind.OptionalBool),
+    ("UpperHeadingLevel", ObjectParamKind.OptionalInt),
+    ("LowerHeadingLevel", ObjectParamKind.OptionalInt),
+    ("UseFields", ObjectParamKind.OptionalBool),
+    ("TableID", ObjectParamKind.OptionalString),
+    ("RightAlignPageNumbers", ObjectParamKind.OptionalBool),
+    ("IncludePageNumbers", ObjectParamKind.OptionalBool),
+    ("AddedStyles", ObjectParamKind.OptionalString),
+    ("UseHyperlinks", ObjectParamKind.OptionalBool),
+    ("HidePageNumbersInWeb", ObjectParamKind.OptionalBool),
+    ("UseOutlineLevels", ObjectParamKind.OptionalBool)),
+            ["Word.Shapes.AddOLEObject"] = new ObjectMethodTransform(
+    ("ClassType", ObjectParamKind.OptionalString),
+    ("FileName", ObjectParamKind.OptionalString),
+    ("LinkToFile", ObjectParamKind.OptionalBool),
+    ("DisplayAsIcon", ObjectParamKind.OptionalBool),
+    ("IconFileName", ObjectParamKind.OptionalString),
+    ("IconIndex", ObjectParamKind.OptionalInt),
+    ("IconLabel", ObjectParamKind.OptionalString))
+    .WithWrappers(("Anchor", "Range"))
+    .WithUnions(
+        ("Left", ["double", "int"]),
+        ("Top", ["double", "int"]),
+        ("Width", ["double", "int"]),
+        ("Height", ["double", "int"])),
+
+            ["Word.InlineShapes.AddOLEObject"] = new ObjectMethodTransform(
+    ("ClassType", ObjectParamKind.OptionalString),
+    ("FileName", ObjectParamKind.OptionalString),
+    ("LinkToFile", ObjectParamKind.OptionalBool),
+    ("DisplayAsIcon", ObjectParamKind.OptionalBool),
+    ("IconFileName", ObjectParamKind.OptionalString),
+    ("IconIndex", ObjectParamKind.OptionalInt),
+    ("IconLabel", ObjectParamKind.OptionalString))
+    .WithWrappers(("Range", "Range")),
+
+            ["Word.XMLSchemaReferences.Add"] = new(
+    ("NamespaceURI", ObjectParamKind.OptionalString),
+    ("Alias", ObjectParamKind.OptionalString),
+    ("FileName", ObjectParamKind.OptionalString)),
 
             // ================= EXCEL =================
             ["Excel.Comment.Text"] = new(("Text", ObjectParamKind.OptionalString), ("Start", ObjectParamKind.OptionalInt), ("Overwrite", ObjectParamKind.OptionalBool)),
@@ -672,11 +786,18 @@ public partial class UiaAdapterWrapper {
             ["Excel.CheckIn"] = new(("SaveChanges", ObjectParamKind.OptionalBool), ("Comments", ObjectParamKind.OptionalString), ("MakePublic", ObjectParamKind.OptionalBool)),
             ["Excel.CheckSpelling"] = new(("CustomDictionary", ObjectParamKind.OptionalString), ("IgnoreUppercase", ObjectParamKind.OptionalBool), ("AlwaysSuggest", ObjectParamKind.OptionalBool), ("SpellLang", ObjectParamKind.OptionalInt)),
             ["Excel.Find"] = new ObjectMethodTransform(("MatchCase", ObjectParamKind.OptionalBool), ("MatchByte", ObjectParamKind.OptionalBool))
-                .WithEnums(("LookIn", "XlFindLookIn"), ("LookAt", "XlLookAt"), ("SearchOrder", "XlSearchOrder")),
+                .WithEnums(("LookIn", "XlFindLookIn"), ("LookAt", "XlLookAt"), ("SearchOrder", "XlSearchOrder"))
+                .WithWrappers(("After", "Range"))
+                .WithUnions(("What", ["string", "int", "double", "bool", "global::System.DateTime"])),
             ["Excel.Replace"] = new ObjectMethodTransform(("MatchCase", ObjectParamKind.OptionalBool), ("MatchByte", ObjectParamKind.OptionalBool))
-                .WithEnums(("LookAt", "XlLookAt"), ("SearchOrder", "XlSearchOrder")),
-            ["Excel.AutoFilter"] = new(("Field", ObjectParamKind.OptionalInt), ("VisibleDropDown", ObjectParamKind.OptionalBool)),
-            ["Excel._Open"] = new ObjectMethodTransform(
+                .WithEnums(("LookAt", "XlLookAt"), ("SearchOrder", "XlSearchOrder"))
+                .WithUnions(
+                    ("What", ["string", "int", "double", "bool", "global::System.DateTime"]),
+                    ("Replacement", ["string", "int", "double", "bool", "global::System.DateTime"])),
+            ["Excel.AutoFilter"] = new ObjectMethodTransform(("Field", ObjectParamKind.OptionalInt), ("VisibleDropDown", ObjectParamKind.OptionalBool))
+                .WithUnions(
+                    ("Criteria1", ["string", "string[]", "double", "int", "bool", "global::System.DateTime"]),
+                    ("Criteria2", ["string", "string[]", "double", "int", "bool", "global::System.DateTime"])), ["Excel._Open"] = new ObjectMethodTransform(
                 ("UpdateLinks", ObjectParamKind.OptionalInt),
                 ("ReadOnly", ObjectParamKind.OptionalBool),
                 ("Password", ObjectParamKind.OptionalString),
@@ -728,10 +849,26 @@ public partial class UiaAdapterWrapper {
             ["Excel.__PrintOut"] = new(("From", ObjectParamKind.OptionalInt), ("To", ObjectParamKind.OptionalInt), ("Copies", ObjectParamKind.OptionalInt), ("Preview", ObjectParamKind.OptionalBool), ("ActivePrinter", ObjectParamKind.OptionalString), ("PrintToFile", ObjectParamKind.OptionalBool), ("Collate", ObjectParamKind.OptionalBool)),
             ["Excel.ClearContents"] = new(("RemoveControls", ObjectParamKind.OptionalBool)),
             ["Excel.QueryTable.Refresh"] = new(("BackgroundQuery", ObjectParamKind.OptionalBool)),
-            ["Excel.Sheets.Add"] = new(("Count", ObjectParamKind.OptionalInt)),
-            ["Excel.Sheets.Add2"] = new(("Count", ObjectParamKind.OptionalInt)),
-            ["Excel.Charts.Add"] = new(("Count", ObjectParamKind.OptionalInt)),
-            ["Excel.Charts.Add2"] = new(("Count", ObjectParamKind.OptionalInt)),
+            ["Excel.Sheets.Add"] = new ObjectMethodTransform(("Count", ObjectParamKind.OptionalInt))
+                .WithUnions(
+                    ("Before", ["Worksheet", "Chart"]),
+                    ("After", ["Worksheet", "Chart"]),
+                    ("Type", ["XlSheetType", "int"])),
+            ["Excel.Sheets.Add2"] = new ObjectMethodTransform(("Count", ObjectParamKind.OptionalInt))
+                .WithUnions(
+                    ("Before", ["Worksheet", "Chart"]),
+                    ("After", ["Worksheet", "Chart"]),
+                    ("Type", ["XlSheetType", "int"])),
+            ["Excel.Charts.Add"] = new ObjectMethodTransform(("Count", ObjectParamKind.OptionalInt))
+                .WithUnions(
+                    ("Before", ["Worksheet", "Chart"]),
+                    ("After", ["Worksheet", "Chart"])),
+            ["Excel.Charts.Add2"] = new ObjectMethodTransform(("Count", ObjectParamKind.OptionalInt))
+                .WithUnions(
+                    ("Before", ["Worksheet", "Chart"]),
+                    ("After", ["Worksheet", "Chart"])),
+            ["Excel.Sheets.Move"] = new ObjectMethodTransform().WithUnions(("Before", ["Worksheet", "Chart"]), ("After", ["Worksheet", "Chart"])),
+            ["Excel.Sheets.Copy"] = new ObjectMethodTransform().WithUnions(("Before", ["Worksheet", "Chart"]), ("After", ["Worksheet", "Chart"])),
             ["Excel.ListRows.Add"] = new(("Position", ObjectParamKind.OptionalInt), ("AlwaysInsert", ObjectParamKind.OptionalBool)),
             ["Excel.ListColumns.Add"] = new(("Position", ObjectParamKind.OptionalInt)),
             ["Excel.XmlMap.Import"] = new(("Overwrite", ObjectParamKind.OptionalBool)),
@@ -739,25 +876,169 @@ public partial class UiaAdapterWrapper {
             ["Excel.XmlMap.Export"] = new(("Overwrite", ObjectParamKind.OptionalBool)),
             ["Excel.WorksheetFunction.EncodeURL"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.OptionalString),
             ["Excel.WorksheetFunction.WebService"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.OptionalString),
-            ["Excel.Validation.Add"] = new ObjectMethodTransform().WithEnums(("AlertStyle", "XlDVAlertStyle"), ("Operator", "XlFormatConditionOperator")),
-            ["Excel.Validation.Modify"] = new ObjectMethodTransform().WithEnums(("Type", "XlDVType"), ("AlertStyle", "XlDVAlertStyle"), ("Operator", "XlFormatConditionOperator")),
-            ["Excel.FormatConditions.Add"] = new ObjectMethodTransform().WithEnums(("Operator", "XlFormatConditionOperator")),
-            ["Excel.FormatCondition.Modify"] = new ObjectMethodTransform().WithEnums(("Operator", "XlFormatConditionOperator")),
-            ["Excel.SortFields.Add"] = new ObjectMethodTransform().WithEnums(("SortOn", "XlSortOn"), ("Order", "XlSortOrder"), ("DataOption", "XlSortDataOption")),
+            ["Excel.Validation.Add"] = new ObjectMethodTransform()
+                .WithEnums(("AlertStyle", "XlDVAlertStyle"), ("Operator", "XlFormatConditionOperator"))
+                .WithUnions(("Formula1", ["string", "double", "int"]), ("Formula2", ["string", "double", "int"])),
+            ["Excel.Validation.Modify"] = new ObjectMethodTransform()
+                .WithEnums(("Type", "XlDVType"), ("AlertStyle", "XlDVAlertStyle"), ("Operator", "XlFormatConditionOperator"))
+                .WithUnions(("Formula1", ["string", "double", "int"]), ("Formula2", ["string", "double", "int"])),
+            ["Excel.FormatConditions.Add"] = new ObjectMethodTransform()
+                .WithEnums(("Operator", "XlFormatConditionOperator"))
+                .WithUnions(("Formula1", ["string", "double", "int"]), ("Formula2", ["string", "double", "int"])),
+            ["Excel.FormatCondition.Modify"] = new ObjectMethodTransform()
+                .WithEnums(("Operator", "XlFormatConditionOperator"))
+                .WithUnions(("Formula1", ["string", "double", "int"]), ("Formula2", ["string", "double", "int"])), ["Excel.SortFields.Add"] = new ObjectMethodTransform().WithEnums(("SortOn", "XlSortOn"), ("Order", "XlSortOrder"), ("DataOption", "XlSortDataOption")),
             ["Excel.SortFields.Add2"] = new ObjectMethodTransform().WithEnums(("SortOn", "XlSortOn"), ("Order", "XlSortOrder"), ("DataOption", "XlSortDataOption")),
             ["Excel.Shape.CopyPicture"] = new ObjectMethodTransform().WithEnums(("Appearance", "XlPictureAppearance"), ("Format", "XlCopyPictureFormat")),
-            ["Excel.Chart.Axes"] = new ObjectMethodTransform().WithEnums(("Type", "XlAxisType")),
+            ["Excel.Chart.Axes"] = new ObjectMethodTransform().WithEnums(("Type", "XlAxisType")).WithReturnUnion("Axes", "Axis"),
             ["Excel.Shapes.AddChart"] = new ObjectMethodTransform().WithEnums(("XlChartType", "XlChartType")),
             ["Excel.Shapes.AddChart2"] = new ObjectMethodTransform(("Style", ObjectParamKind.OptionalInt), ("NewLayout", ObjectParamKind.OptionalBool)).WithEnums(("XlChartType", "XlChartType")),
+            ["Excel.Shapes.Range"] = new ObjectMethodTransform()
+                .WithUnions(("Index", ["int", "string", "int[]", "string[]"])),
+            ["Excel.Application.Goto"] = new ObjectMethodTransform(("Scroll", ObjectParamKind.OptionalBool))
+                .WithUnions(("Reference", ["Range", "string"])),
+            ["Excel.ActiveSheet"] = new ObjectMethodTransform().WithReturnUnion("Worksheet", "Chart", "ComProxy"),
+            ["Excel.Selection"] = new ObjectMethodTransform().WithReturnUnion("Range", "Shape", "ShapeRange", "ChartArea", "ChartObject", "DrawingObjects", "ComProxy"),
+            ["Excel.Application.Caller"] = new ObjectMethodTransform().WithReturnUnion("Range", "string", "int", "object[,]"),
+
+            ["Excel.Evaluate"] = new ObjectMethodTransform(("Name", ObjectParamKind.OptionalString))
+    .WithReturnUnion("Range", "double", "string", "bool", "int", "object[,]", "ComProxy"),
+
+            ["Excel.Application.GetOpenFilename"] = new ObjectMethodTransform(
+    ("FileFilter", ObjectParamKind.OptionalString),
+    ("FilterIndex", ObjectParamKind.OptionalInt),
+    ("Title", ObjectParamKind.OptionalString),
+    ("ButtonText", ObjectParamKind.OptionalString),
+    ("MultiSelect", ObjectParamKind.OptionalBool))
+    .WithReturnUnion("string", "string[]", "bool"),
+
+            ["Excel.Application.GetSaveAsFilename"] = new ObjectMethodTransform(
+    ("InitialFilename", ObjectParamKind.OptionalString),
+    ("FileFilter", ObjectParamKind.OptionalString),
+    ("FilterIndex", ObjectParamKind.OptionalInt),
+    ("Title", ObjectParamKind.OptionalString),
+    ("ButtonText", ObjectParamKind.OptionalString))
+    .WithReturnUnion("string", "bool"),
+
+            ["Excel.Application.InputBox"] = new ObjectMethodTransform(
+    ("Title", ObjectParamKind.OptionalString),
+    ("Left", ObjectParamKind.OptionalInt),
+    ("Top", ObjectParamKind.OptionalInt),
+    ("HelpFile", ObjectParamKind.OptionalString),
+    ("HelpContextID", ObjectParamKind.OptionalInt),
+    ("Type", ObjectParamKind.OptionalInt))
+    .WithUnions(("Default", ["string", "double", "int", "bool", "Range"]))
+    .WithReturnUnion("string", "double", "bool", "Range"),
+            ["Excel.Range.Value"] = new ObjectMethodTransform().WithReturnUnion("string", "double", "bool", "global::System.DateTime", "decimal", "int", "object[,]"),
+            ["Excel.Range.Value2"] = new ObjectMethodTransform().WithReturnUnion("string", "double", "bool", "int", "object[,]"),
+            ["Excel.Range.Formula"] = new ObjectMethodTransform().WithReturnUnion("string", "double", "bool", "int", "object[,]"),
+            ["Excel.Range.Formula2"] = new ObjectMethodTransform().WithReturnUnion("string", "double", "bool", "int", "object[,]"),
+            ["Excel.Series.Values"] = new ObjectMethodTransform().WithReturnUnion("double[]", "string[]", "Range"),
+            ["Excel.Series.XValues"] = new ObjectMethodTransform().WithReturnUnion("double[]", "global::System.DateTime[]", "string[]", "Range"),
+            ["Excel.Series.BubbleSizes"] = new ObjectMethodTransform().WithReturnUnion("double[]", "string[]", "Range"),
+            ["Excel.Chart.SeriesCollection"] = new ObjectMethodTransform().WithUnions(("Index", ["int", "string"])).WithReturnUnion("SeriesCollection", "Series"),
+            ["Excel.Chart.ChartGroups"] = new ObjectMethodTransform().WithUnions(("Index", ["int", "string"])).WithReturnUnion("ChartGroups", "ChartGroup"),
+            ["Excel.Worksheet.ChartObjects"] = new ObjectMethodTransform().WithUnions(("Index", ["int", "string", "int[]", "string[]"])).WithReturnUnion("ChartObjects", "ChartObject"),
+            ["Excel.Worksheet.OLEObjects"] = new ObjectMethodTransform().WithUnions(("Index", ["int", "string", "int[]", "string[]"])).WithReturnUnion("OLEObjects", "OLEObject"),
+            ["Excel.Worksheet.PivotTables"] = new ObjectMethodTransform().WithUnions(("Index", ["int", "string"])).WithReturnUnion("PivotTables", "PivotTable"),
+            ["Excel.Worksheet.Scenarios"] = new ObjectMethodTransform().WithUnions(("Index", ["int", "string"])).WithReturnUnion("Scenarios", "Scenario"),
+            ["Excel.PivotTable.PivotFields"] = new ObjectMethodTransform().WithUnions(("Index", ["int", "string", "int[]", "string[]"])).WithReturnUnion("PivotFields", "PivotField"),
+            ["Excel.PivotField.PivotItems"] = new ObjectMethodTransform().WithUnions(("Index", ["int", "string", "int[]", "string[]"])).WithReturnUnion("PivotItems", "PivotItem"),
+            ["Excel.Range.Sort"] = new ObjectMethodTransform(
+    ("OrderCustom", ObjectParamKind.OptionalInt),
+    ("MatchCase", ObjectParamKind.OptionalBool))
+    .WithEnums(("Type", "XlSortType"))
+    .WithUnions(
+        ("Key1", ["Range", "string"]),
+        ("Key2", ["Range", "string"]),
+        ("Key3", ["Range", "string"])),
+            ["Excel.Range.SpecialCells"] = new ObjectMethodTransform().WithUnions(("Value", ["XlSpecialCellsValue", "int"])),
+            ["Excel.Range.RemoveDuplicates"] = new ObjectMethodTransform().WithUnions(("Columns", ["int", "int[]"])),
+            ["Excel.Range.TextToColumns"] = new ObjectMethodTransform(
+    ("ConsecutiveDelimiter", ObjectParamKind.OptionalBool),
+    ("Tab", ObjectParamKind.OptionalBool),
+    ("Semicolon", ObjectParamKind.OptionalBool),
+    ("Comma", ObjectParamKind.OptionalBool),
+    ("Space", ObjectParamKind.OptionalBool),
+    ("Other", ObjectParamKind.OptionalBool),
+    ("OtherChar", ObjectParamKind.OptionalString),
+    ("DecimalSeparator", ObjectParamKind.OptionalString),
+    ("ThousandsSeparator", ObjectParamKind.OptionalString),
+    ("TrailingMinusNumbers", ObjectParamKind.OptionalBool))
+    .WithWrappers(("Destination", "Range")),
+            ["Excel.Range.Copy"] = new ObjectMethodTransform().WithWrappers(("Destination", "Range")).WithReturn(ObjectParamKind.OptionalBool),
+            ["Excel.Range.Cut"] = new ObjectMethodTransform().WithWrappers(("Destination", "Range")).WithReturn(ObjectParamKind.OptionalBool),
+            ["Excel.Range.AutoFill"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.OptionalBool),
+            ["Excel.Worksheet.Paste"] = new ObjectMethodTransform(("Link", ObjectParamKind.OptionalBool)).WithWrappers(("Destination", "Range")),
+            ["Excel.Range.AdvancedFilter"] = new ObjectMethodTransform(("Unique", ObjectParamKind.OptionalBool)).WithWrappers(("CriteriaRange", "Range"), ("CopyToRange", "Range")).WithReturn(ObjectParamKind.OptionalBool),
+            ["Excel.ListObjects.Add"] = new ObjectMethodTransform(("LinkSource", ObjectParamKind.OptionalBool)).WithUnions(("Source", ["Range", "string[]"]), ("Destination", ["Range", "string"])),
+            ["Excel.Chart.SetSourceData"] = new ObjectMethodTransform().WithEnums(("PlotBy", "XlRowCol")),
+            ["Excel.PivotCache.CreatePivotTable"] = new ObjectMethodTransform(("TableName", ObjectParamKind.OptionalString), ("ReadData", ObjectParamKind.OptionalBool))
+    .WithEnums(("DefaultVersion", "XlPivotTableVersionList")).WithUnions(("TableDestination", ["Range", "string"])),
+            ["Excel.Application.Save"] = new(("Filename", ObjectParamKind.OptionalString)),
+            ["Excel.Application.SaveWorkspace"] = new(("Filename", ObjectParamKind.OptionalString)),
+
+            ["Excel.Workbook.__SaveAs"] = new ObjectMethodTransform(
+    ("Filename", ObjectParamKind.OptionalString),
+    ("Password", ObjectParamKind.OptionalString),
+    ("WriteResPassword", ObjectParamKind.OptionalString),
+    ("ReadOnlyRecommended", ObjectParamKind.OptionalBool),
+    ("CreateBackup", ObjectParamKind.OptionalBool),
+    ("AddToMru", ObjectParamKind.OptionalBool),
+    ("TextCodepage", ObjectParamKind.OptionalInt),
+    ("TextVisualLayout", ObjectParamKind.OptionalInt))
+    .WithEnums(
+        ("FileFormat", "XlFileFormat"),
+        ("ConflictResolution", "XlSaveConflictResolution")),
+
+            ["Excel.Workbook.LookUpInDocs"] = new(("Filename", ObjectParamKind.OptionalString)),
+
+            ["Excel.OLEObjects.Add"] = new ObjectMethodTransform(
+    ("ClassType", ObjectParamKind.OptionalString),
+    ("Filename", ObjectParamKind.OptionalString),
+    ("Link", ObjectParamKind.OptionalBool),
+    ("DisplayAsIcon", ObjectParamKind.OptionalBool),
+    ("IconFileName", ObjectParamKind.OptionalString),
+    ("IconIndex", ObjectParamKind.OptionalInt),
+    ("IconLabel", ObjectParamKind.OptionalString))
+    .WithUnions(
+        ("Left", ["double", "int"]),
+        ("Top", ["double", "int"]),
+        ("Width", ["double", "int"]),
+        ("Height", ["double", "int"])),
+
+            ["Excel.Module.InsertFile"] = new(
+    ("Filename", ObjectParamKind.OptionalString),
+    ("Merge", ObjectParamKind.OptionalBool)),
+
+            ["Excel.Shapes.AddOLEObject"] = new ObjectMethodTransform(
+    ("ClassType", ObjectParamKind.OptionalString),
+    ("Filename", ObjectParamKind.OptionalString),
+    ("Link", ObjectParamKind.OptionalBool),
+    ("DisplayAsIcon", ObjectParamKind.OptionalBool),
+    ("IconFileName", ObjectParamKind.OptionalString),
+    ("IconIndex", ObjectParamKind.OptionalInt),
+    ("IconLabel", ObjectParamKind.OptionalString))
+    .WithUnions(
+        ("Left", ["double", "int"]),
+        ("Top", ["double", "int"]),
+        ("Width", ["double", "int"]),
+        ("Height", ["double", "int"])),
+
 
             // ================= POWERPOINT =================
             ["PowerPoint.NamedSlideShows.Add"] = new(("safeArrayOfSlideIDs", ObjectParamKind.IntArray)),
-            ["PowerPoint.AddSection"] = new(("sectionName", ObjectParamKind.OptionalString)),
+            ["PowerPoint.Shapes.Range"] = new ObjectMethodTransform().WithUnions(("Index", ["int", "string", "int[]", "string[]"])),
+            ["PowerPoint.Slides.Range"] = new ObjectMethodTransform().WithUnions(("Index", ["int", "string", "int[]", "string[]"])), ["PowerPoint.AddSection"] = new(("sectionName", ObjectParamKind.OptionalString)),
             ["PowerPoint.CheckIn"] = new(("Comments", ObjectParamKind.OptionalString), ("MakePublic", ObjectParamKind.OptionalBool)),
             ["PowerPoint.CheckInWithVersion"] = new(("Comments", ObjectParamKind.OptionalString), ("MakePublic", ObjectParamKind.OptionalBool)),
             ["PowerPoint.SendForReview"] = new(("IncludeAttachment", ObjectParamKind.OptionalBool)),
             ["PowerPoint.Export"] = new(("FilterName", ObjectParamKind.OptionalString), ("Interactive", ObjectParamKind.OptionalBool)),
             ["PowerPoint.Run"] = new(("safeArrayOfParams", ObjectParamKind.ObjectArray)),
+            ["PowerPoint.GroupShapes.Range"] = new ObjectMethodTransform().WithUnions(("Index", ["int", "string", "int[]", "string[]"])),
+            ["PowerPoint.Chart.Axes"] = new ObjectMethodTransform().WithEnums(("Type", "XlAxisType")).WithReturnUnion("Axes", "Axis"),
+            ["PowerPoint.Chart.SeriesCollection"] = new ObjectMethodTransform().WithUnions(("Index", ["int", "string"])).WithReturnUnion("SeriesCollection", "Series"),
+            ["PowerPoint.Chart.ChartGroups"] = new ObjectMethodTransform().WithUnions(("Index", ["int", "string"])).WithReturnUnion("ChartGroups", "ChartGroup"),
 
             // ================= OUTLOOK =================
             ["Outlook.Logon"] = new(("Profile", ObjectParamKind.OptionalString), ("Password", ObjectParamKind.OptionalString), ("ShowDialog", ObjectParamKind.OptionalBool), ("NewSession", ObjectParamKind.OptionalBool)),
@@ -780,14 +1061,28 @@ public partial class UiaAdapterWrapper {
             ["Outlook.FreeBusy"] = new(("CompleteFormat", ObjectParamKind.OptionalBool)),
             ["Outlook.GetFreeBusy"] = new(("CompleteFormat", ObjectParamKind.OptionalBool)),
             ["Outlook.Row.GetValues"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.ObjectArray),
-            ["Outlook.Attachments.Add"] = new ObjectMethodTransform(("Position", ObjectParamKind.OptionalInt), ("DisplayName", ObjectParamKind.OptionalString)).WithEnums(("Type", "OlAttachmentType")),
-            ["Outlook.Categories.Add"] = new ObjectMethodTransform().WithEnums(("Color", "OlCategoryColor"), ("ShortcutKey", "OlCategoryShortcutKey")),
+            ["Outlook.Attachments.Add"] = new ObjectMethodTransform(("Position", ObjectParamKind.OptionalInt), ("DisplayName", ObjectParamKind.OptionalString))
+                .WithEnums(("Type", "OlAttachmentType"))
+                .WithUnions(("Source", ["string", "ComProxy"])), ["Outlook.Categories.Add"] = new ObjectMethodTransform().WithEnums(("Color", "OlCategoryColor"), ("ShortcutKey", "OlCategoryShortcutKey")),
             ["Outlook.MAPIFolder.GetExplorer"] = new ObjectMethodTransform().WithEnums(("DisplayMode", "OlFolderDisplayMode")),
             ["Outlook.Folders.Add"] = new ObjectMethodTransform().WithEnums(("Type", "OlDefaultFolders")),
+            ["Outlook.PropertyAccessor.SetProperty"] = new ObjectMethodTransform()
+                .WithUnions(("Value", ["string", "int", "double", "bool", "global::System.DateTime", "byte[]"])),
+            ["Outlook.Application.ActiveWindow"] = new ObjectMethodTransform().WithReturnUnion("Explorer", "Inspector"),
+            ["Outlook.Application.CreateItem"] = new ObjectMethodTransform().WithReturnUnion("MailItem", "AppointmentItem", "ContactItem", "TaskItem", "NoteItem", "JournalItem", "PostItem", "ComProxy"),
+            ["Outlook.Inspector.CurrentItem"] = new ObjectMethodTransform().WithReturnUnion("MailItem", "AppointmentItem", "ContactItem", "TaskItem", "MeetingItem", "NoteItem", "JournalItem", "ComProxy"),
+            ["Outlook.NameSpace.GetItemFromID"] = new ObjectMethodTransform(("EntryIDStore", ObjectParamKind.OptionalString)).WithReturnUnion("MailItem", "AppointmentItem", "ContactItem", "TaskItem", "MeetingItem", "NoteItem", "PostItem", "ComProxy"),
+            ["Outlook.NameSpace.OpenSharedItem"] = new ObjectMethodTransform().WithReturnUnion("MailItem", "AppointmentItem", "ContactItem", "SharingItem", "ComProxy"),
+            ["Outlook.PropertyAccessor.GetProperty"] = new ObjectMethodTransform().WithReturnUnion("string", "int", "double", "bool", "global::System.DateTime", "byte[]", "int[]", "string[]"),
+            ["Outlook.UserProperty.Value"] = new ObjectMethodTransform().WithReturnUnion("string", "int", "double", "bool", "global::System.DateTime"),
+            ["Outlook.ItemProperty.Value"] = new ObjectMethodTransform().WithReturnUnion("string", "int", "double", "bool", "global::System.DateTime"),
+            ["Outlook.Application.CreateItemFromTemplate"] = new ObjectMethodTransform().WithWrappers(("InFolder", "MAPIFolder")).WithReturnUnion("MailItem", "AppointmentItem", "ContactItem", "TaskItem", "NoteItem", "PostItem", "ComProxy"),
+            ["Outlook.Selection.Item"] = new ObjectMethodTransform().WithReturnUnion("MailItem", "AppointmentItem", "ContactItem", "TaskItem", "MeetingItem", "NoteItem", "JournalItem", "PostItem", "ComProxy"),
+            ["Outlook.Items.Item"] = new ObjectMethodTransform().WithUnions(("Index", ["int", "string"])).WithReturnUnion("MailItem", "AppointmentItem", "ContactItem", "TaskItem", "MeetingItem", "NoteItem", "JournalItem", "PostItem", "ComProxy"),
 
             // ================= ACCESS =================
-            ["Access.OpenForm"] = new(("FormName", ObjectParamKind.OptionalString), ("FilterName", ObjectParamKind.OptionalString), ("WhereCondition", ObjectParamKind.OptionalString)),
-            ["Access.OpenReport"] = new(("ReportName", ObjectParamKind.OptionalString), ("FilterName", ObjectParamKind.OptionalString), ("WhereCondition", ObjectParamKind.OptionalString)),
+            ["Access.OpenForm"] = new(("FormName", ObjectParamKind.OptionalString), ("FilterName", ObjectParamKind.OptionalString), ("WhereCondition", ObjectParamKind.OptionalString), ("OpenArgs", ObjectParamKind.OptionalString)),
+            ["Access.OpenReport"] = new(("ReportName", ObjectParamKind.OptionalString), ("FilterName", ObjectParamKind.OptionalString), ("WhereCondition", ObjectParamKind.OptionalString), ("OpenArgs", ObjectParamKind.OptionalString)),
             ["Access.OpenQuery"] = new(("QueryName", ObjectParamKind.OptionalString)),
             ["Access.OpenTable"] = new(("TableName", ObjectParamKind.OptionalString)),
             ["Access.OpenView"] = new(("ViewName", ObjectParamKind.OptionalString)),
@@ -811,18 +1106,18 @@ public partial class UiaAdapterWrapper {
             ["Access.SetFilter"] = new(("FilterName", ObjectParamKind.OptionalString), ("WhereCondition", ObjectParamKind.OptionalString), ("ControlName", ObjectParamKind.OptionalString)),
             ["Access.SetOrderBy"] = new(("OrderBy", ObjectParamKind.OptionalString), ("ControlName", ObjectParamKind.OptionalString)),
             ["Access.Form.Move"] = new(("Left", ObjectParamKind.OptionalInt), ("Top", ObjectParamKind.OptionalInt), ("Width", ObjectParamKind.OptionalInt), ("Height", ObjectParamKind.OptionalInt)),
-            ["Access.DLookup"] = new(("Criteria", ObjectParamKind.OptionalString)),
             ["Access.DCount"] = new(("Criteria", ObjectParamKind.OptionalString)),
-            ["Access.DSum"] = new(("Criteria", ObjectParamKind.OptionalString)),
-            ["Access.DMin"] = new(("Criteria", ObjectParamKind.OptionalString)),
-            ["Access.DMax"] = new(("Criteria", ObjectParamKind.OptionalString)),
-            ["Access.DAvg"] = new(("Criteria", ObjectParamKind.OptionalString)),
-            ["Access.DLast"] = new(("Criteria", ObjectParamKind.OptionalString)),
+            ["Access.DLookup"] = new ObjectMethodTransform(("Criteria", ObjectParamKind.OptionalString)).WithReturnUnion("string", "int", "double", "bool", "decimal", "global::System.DateTime"),
+            ["Access.DSum"] = new ObjectMethodTransform(("Criteria", ObjectParamKind.OptionalString)).WithReturnUnion("string", "int", "double", "bool", "decimal", "global::System.DateTime"),
+            ["Access.DMin"] = new ObjectMethodTransform(("Criteria", ObjectParamKind.OptionalString)).WithReturnUnion("string", "int", "double", "bool", "decimal", "global::System.DateTime"),
+            ["Access.DMax"] = new ObjectMethodTransform(("Criteria", ObjectParamKind.OptionalString)).WithReturnUnion("string", "int", "double", "bool", "decimal", "global::System.DateTime"),
+            ["Access.DAvg"] = new ObjectMethodTransform(("Criteria", ObjectParamKind.OptionalString)).WithReturnUnion("string", "int", "double", "bool", "decimal", "global::System.DateTime"),
+            ["Access.DLast"] = new ObjectMethodTransform(("Criteria", ObjectParamKind.OptionalString)).WithReturnUnion("string", "int", "double", "bool", "decimal", "global::System.DateTime"),
+            ["Access.DFirst"] = new ObjectMethodTransform(("Criteria", ObjectParamKind.OptionalString)).WithReturnUnion("string", "int", "double", "bool", "decimal", "global::System.DateTime"),
             ["Access.DVar"] = new(("Criteria", ObjectParamKind.OptionalString)),
             ["Access.DVarP"] = new(("Criteria", ObjectParamKind.OptionalString)),
             ["Access.DStDev"] = new(("Criteria", ObjectParamKind.OptionalString)),
             ["Access.DStDevP"] = new(("Criteria", ObjectParamKind.OptionalString)),
-            ["Access.DFirst"] = new(("Criteria", ObjectParamKind.OptionalString)),
             ["Access.GoToControl"] = new(("ControlName", ObjectParamKind.OptionalString)),
             ["Access.GoToPage"] = new(("PageNumber", ObjectParamKind.OptionalInt), ("Right", ObjectParamKind.OptionalInt), ("Down", ObjectParamKind.OptionalInt)),
             ["Access.DoCmd.Save"] = new(("ObjectName", ObjectParamKind.OptionalString)),
@@ -844,6 +1139,17 @@ public partial class UiaAdapterWrapper {
             ["Access.Application.PlainText"] = new(("RichText", ObjectParamKind.OptionalString), ("Length", ObjectParamKind.OptionalInt)),
             ["Access.Application.HtmlEncode"] = new(("PlainText", ObjectParamKind.OptionalString), ("Length", ObjectParamKind.OptionalInt)),
             ["Access.Application.StringFromGUID"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.OptionalString),
+            ["Access.Eval"] = new ObjectMethodTransform().WithReturnUnion("string", "int", "double", "bool", "decimal", "global::System.DateTime"),
+            ["Access.Form.OpenArgs"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.OptionalString),
+            ["Access.Report.OpenArgs"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.OptionalString),
+            ["Access.Control.Value"] = new ObjectMethodTransform().WithReturnUnion("string", "int", "double", "bool", "decimal", "global::System.DateTime"),
+            ["Access.TextBox.Value"] = new ObjectMethodTransform().WithReturnUnion("string", "int", "double", "bool", "decimal", "global::System.DateTime"),
+            ["Access.ComboBox.Value"] = new ObjectMethodTransform().WithReturnUnion("string", "int", "double", "bool", "decimal", "global::System.DateTime"),
+            ["Access.ListBox.Value"] = new ObjectMethodTransform().WithReturnUnion("string", "int", "double", "bool", "decimal", "global::System.DateTime"),
+            ["Access.CheckBox.Value"] = new ObjectMethodTransform().WithReturnUnion("bool", "int"),
+            ["ADODB.Field.Value"] = new ObjectMethodTransform().WithReturnUnion("string", "int", "double", "bool", "decimal", "global::System.DateTime", "byte[]"),
+            ["ADODB.Parameter.Value"] = new ObjectMethodTransform().WithReturnUnion("string", "int", "double", "bool", "decimal", "global::System.DateTime", "byte[]"),
+            ["Access.Application.CreateDataAccessPage"] = new(("FileName", ObjectParamKind.OptionalString)),
 
             // ================= ACCESS (DAO) =================
             ["DAO.OpenDatabase"] = new(("Options", ObjectParamKind.OptionalBool), ("ReadOnly", ObjectParamKind.OptionalBool), ("Connect", ObjectParamKind.OptionalString)),
@@ -858,6 +1164,10 @@ public partial class UiaAdapterWrapper {
             ["DAO.Synchronize"] = new(("ExchangeType", ObjectParamKind.OptionalInt)),
             ["DAO.MakeReplica"] = new(("Options", ObjectParamKind.OptionalInt)),
             ["DAO.DBEngine.Idle"] = new ObjectMethodTransform().WithEnums(("Action", "IdleEnum")),
+            ["DAO.Field.Value"] = new ObjectMethodTransform().WithReturnUnion("string", "int", "double", "bool", "decimal", "global::System.DateTime", "byte[]"),
+            ["DAO.Parameter.Value"] = new ObjectMethodTransform().WithReturnUnion("string", "int", "double", "bool", "decimal", "global::System.DateTime"),
+            ["DAO.Property.Value"] = new ObjectMethodTransform().WithReturnUnion("string", "int", "double", "bool", "global::System.DateTime"),
+
             // ================= OFFICE SHARED (CommandBars / FileDialog) =================
             ["Office.CommandBars.Add"] = new(("Name", ObjectParamKind.OptionalString), ("Position", ObjectParamKind.OptionalInt), ("MenuBar", ObjectParamKind.OptionalBool), ("Temporary", ObjectParamKind.OptionalBool)),
             ["Office.CommandBarControls.Add"] = new(("Type", ObjectParamKind.OptionalInt), ("Id", ObjectParamKind.OptionalInt), ("Parameter", ObjectParamKind.OptionalString), ("Before", ObjectParamKind.OptionalInt), ("Temporary", ObjectParamKind.OptionalBool)),
@@ -872,7 +1182,9 @@ public partial class UiaAdapterWrapper {
         ["Adobe"] = new(StringComparer.OrdinalIgnoreCase) {
             // ================= ILLUSTRATOR =================
             ["Illustrator.Application.DoScript"] = new(("Dialogs", ObjectParamKind.OptionalBool)),
-            ["Illustrator.Application.Open"] = new ObjectMethodTransform().WithEnums(("DocumentColorSpace", "AiDocumentColorSpace")),
+            ["Illustrator.Application.Open"] = new ObjectMethodTransform()
+                .WithEnums(("DocumentColorSpace", "AiDocumentColorSpace"))
+                .WithUnions(("Options", ["OpenOptions", "OpenOptionsPDF", "OpenOptionsPhotoshop", "OpenOptionsAutoCAD", "OpenOptionsIllustrator"])),
             ["Illustrator.DoJavaScript"] = new ObjectMethodTransform(("Arguments", ObjectParamKind.ObjectArray)).WithEnums(("ExecutionMode", "AiJavaScriptExecutionMode")),
             ["Illustrator.DoJavaScriptFile"] = new ObjectMethodTransform(("Arguments", ObjectParamKind.ObjectArray)).WithEnums(("ExecutionMode", "AiJavaScriptExecutionMode")),
             ["Illustrator.ConvertSampleColor"] = new(
@@ -928,8 +1240,12 @@ public partial class UiaAdapterWrapper {
         ("ChangeFillGradients", ObjectParamKind.OptionalBool),
         ("ChangeStrokePattern", ObjectParamKind.OptionalBool),
         ("ChangeLineWidths", ObjectParamKind.OptionalBool)).WithEnums(("TransformAbout", "AiTransformation")),
-            ["Illustrator.Duplicate"] = new ObjectMethodTransform().WithEnums(("InsertionLocation", "AiElementPlacement")),
-
+            ["Illustrator.Duplicate"] = new ObjectMethodTransform()
+                .WithEnums(("InsertionLocation", "AiElementPlacement"))
+                .WithUnions(("RelativeObject", ["PageItem", "Layer", "Document"])),
+            ["Illustrator.Move"] = new ObjectMethodTransform()
+                .WithEnums(("InsertionLocation", "AiElementPlacement"))
+                .WithUnions(("RelativeObject", ["PageItem", "Layer", "Document"])),
             ["Illustrator.PathItems.Ellipse"] = new(("Reversed", ObjectParamKind.OptionalBool), ("Inscribed", ObjectParamKind.OptionalBool)),
             ["Illustrator.PathItems.Rectangle"] = new(("Reversed", ObjectParamKind.OptionalBool)),
             ["Illustrator.PathItems.RoundedRectangle"] = new(("Reversed", ObjectParamKind.OptionalBool)),
@@ -963,10 +1279,21 @@ public partial class UiaAdapterWrapper {
         ("ArtboardRowsOrCols", ObjectParamKind.OptionalInt)).WithEnums(
             ("DocumentColorSpace", "AiDocumentColorSpace"),
             ("ArtboardLayout", "AiDocumentArtboardLayout")),
+            ["Illustrator.SaveAs"] = new ObjectMethodTransform()
+                .WithUnions(("Options", ["IllustratorSaveOptions", "EPSSaveOptions", "PDFSaveOptions", "FXGSaveOptions"])),
+            ["Illustrator.Export"] = new ObjectMethodTransform()
+                .WithUnions(("Options", ["ExportOptionsJPEG", "ExportOptionsPNG8", "ExportOptionsPNG24", "ExportOptionsSVG", "ExportOptionsPhotoshop"])),
+            ["Illustrator.FillColor"] = new ObjectMethodTransform().WithReturnUnion("RGBColor", "CMYKColor", "SpotColor", "GradientColor", "PatternColor", "GrayColor", "LabColor", "NoColor"),
+            ["Illustrator.StrokeColor"] = new ObjectMethodTransform().WithReturnUnion("RGBColor", "CMYKColor", "SpotColor", "GradientColor", "PatternColor", "GrayColor", "LabColor", "NoColor"),
+            ["Illustrator.Selection"] = new ObjectMethodTransform().WithReturnUnion("object[]", "TextRange", "InsertionPoint", "ComProxy"),
+            ["Illustrator.GeometricBounds"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleArray),
+            ["Illustrator.VisibleBounds"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleArray),
+            ["Illustrator.ControlBounds"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleArray),
+            ["Illustrator.PathItem.StrokeDashes"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleArray),
 
             // ================= PHOTOSHOP =================
-            ["Photoshop.Application.Open"] = new(("AsSmartObject", ObjectParamKind.OptionalBool)),
-            ["Photoshop.DoJavaScript"] = new ObjectMethodTransform(("Arguments", ObjectParamKind.ObjectArray)).WithEnums(("ExecutionMode", "PsJavaScriptExecutionMode")),
+            ["Photoshop.Application.Open"] = new ObjectMethodTransform(("AsSmartObject", ObjectParamKind.OptionalBool))
+                .WithUnions(("As", ["CameraRAWOpenOptions", "PDFOpenOptions", "EPSOpenOptions", "PhotoCDOpenOptions", "RawFormatOpenOptions", "DICOMOpenOptions"])), ["Photoshop.DoJavaScript"] = new ObjectMethodTransform(("Arguments", ObjectParamKind.ObjectArray)).WithEnums(("ExecutionMode", "PsJavaScriptExecutionMode")),
             ["Photoshop.DoJavaScriptFile"] = new ObjectMethodTransform(("Arguments", ObjectParamKind.ObjectArray)).WithEnums(("ExecutionMode", "PsJavaScriptExecutionMode")),
             ["Photoshop.MakePDFPresentation"] = new(("InputFiles", ObjectParamKind.StringArray)),
             ["Photoshop.MakePhotomerge"] = new(("InputFiles", ObjectParamKind.StringArray)),
@@ -988,10 +1315,15 @@ public partial class UiaAdapterWrapper {
             ("SourceSpace", "PsSourceSpaceType"),
             ("Intent", "PsIntent")),
             ["Photoshop.RecordMeasurements"] = new ObjectMethodTransform(("DataPoints", ObjectParamKind.StringArray)).WithEnums(("Source", "PsMeasurementSource")),
-            ["Photoshop.ResizeCanvas"] = new ObjectMethodTransform().WithEnums(("Anchor", "PsAnchorPosition")),
-            ["Photoshop.ResizeImage"] = new ObjectMethodTransform().WithEnums(("ResampleMethod", "PsResampleMethod")),
-            ["Photoshop.SaveAs"] = new ObjectMethodTransform(("AsCopy", ObjectParamKind.OptionalBool)).WithEnums(("ExtensionType", "PsExtensionType")),
-            ["Photoshop.Trim"] = new ObjectMethodTransform(
+            ["Photoshop.ResizeCanvas"] = new ObjectMethodTransform()
+                .WithEnums(("Anchor", "PsAnchorPosition"))
+                .WithUnions(("Width", ["double", "int", "string"]), ("Height", ["double", "int", "string"])),
+            ["Photoshop.ResizeImage"] = new ObjectMethodTransform()
+                .WithEnums(("ResampleMethod", "PsResampleMethod"))
+                .WithUnions(("Width", ["double", "int", "string"]), ("Height", ["double", "int", "string"])),
+            ["Photoshop.SaveAs"] = new ObjectMethodTransform(("AsCopy", ObjectParamKind.OptionalBool))
+                .WithEnums(("ExtensionType", "PsExtensionType"))
+                .WithUnions(("Options", ["PhotoshopSaveOptions", "JPEGSaveOptions", "PNGSaveOptions", "PDFSaveOptions", "TiffSaveOptions", "GIFSaveOptions", "BMPSaveOptions"])), ["Photoshop.Trim"] = new ObjectMethodTransform(
         ("Top", ObjectParamKind.OptionalBool),
         ("Left", ObjectParamKind.OptionalBool),
         ("Bottom", ObjectParamKind.OptionalBool),
@@ -1053,7 +1385,6 @@ public partial class UiaAdapterWrapper {
         ("Name", ObjectParamKind.OptionalString),
         ("MergeLayersOnly", ObjectParamKind.OptionalBool))
         .WithEnums(("InsertionLocation", "PsElementPlacement")),
-
             ["Photoshop.Selection.Fill"] = new ObjectMethodTransform(
         ("Opacity", ObjectParamKind.OptionalInt),
         ("PreserveTransparency", ObjectParamKind.OptionalBool)).WithEnums(("Mode", "PsColorBlendMode")),
@@ -1103,6 +1434,15 @@ public partial class UiaAdapterWrapper {
             ["Photoshop.MeasurementLog.ExportMeasurements"] = new ObjectMethodTransform(("DataPoints", ObjectParamKind.StringArray))
         .WithEnums(("Range", "PsMeasurementRange")),
             ["Photoshop.MeasurementLog.DeleteMeasurements"] = new ObjectMethodTransform().WithEnums(("Range", "PsMeasurementRange")),
+            ["Photoshop.Document.ActiveLayer"] = new ObjectMethodTransform().WithReturnUnion("ArtLayer", "LayerSet"),
+            ["Photoshop.Document.Histogram"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.IntArray),
+            ["Photoshop.Channel.Histogram"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.IntArray),
+            ["Photoshop.ArtLayer.Bounds"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleArray),
+            ["Photoshop.LayerSet.Bounds"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleArray),
+            ["Photoshop.Selection.Bounds"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleArray),
+            ["Photoshop.PathPointInfo.Anchor"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleArray),
+            ["Photoshop.PathPointInfo.LeftDirection"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleArray),
+            ["Photoshop.PathPointInfo.RightDirection"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleArray),
 
             // ================= INDESIGN =================
             ["InDesign.ApplyGrammarFix"] = new(("SuggestionIndex", ObjectParamKind.OptionalInt)),
@@ -1149,7 +1489,8 @@ public partial class UiaAdapterWrapper {
             ["InDesign.Resize"] = new(("Values", ObjectParamKind.DoubleArray)),
             ["InDesign.Reframe"] = new(("OpposingCorners", ObjectParamKind.ObjectArray)),
             ["InDesign.Duplicate"] = new(("By", ObjectParamKind.DoubleArray), ("Name", ObjectParamKind.OptionalString)),
-            ["InDesign.Move"] = new(("By", ObjectParamKind.DoubleArray)),
+            ["InDesign.Move"] = new ObjectMethodTransform(("By", ObjectParamKind.DoubleArray))
+                .WithUnions(("To", ["double[]", "PageItem", "Layer", "Spread", "Page"])),
             ["InDesign.PlaceXML"] = new(("PlacePoint", ObjectParamKind.DoubleArray)),
             ["InDesign.PlaceAndLink"] = new(("PlacePoint", ObjectParamKind.DoubleArray)),
             ["InDesign.Place"] = new(("PlacePoint", ObjectParamKind.DoubleArray)),
@@ -1218,6 +1559,21 @@ public partial class UiaAdapterWrapper {
             ["InDesign.ColorGroups.Add"] = new(("Name", ObjectParamKind.OptionalString), ("SwatchList", ObjectParamKind.ObjectArray)),
             ["InDesign.NumberingLists.Add"] = new(("ContinueNumbersAcrossStories", ObjectParamKind.OptionalBool), ("ContinueNumbersAcrossDocuments", ObjectParamKind.OptionalBool)),
             ["InDesign.Articles.Add"] = new(("Name", ObjectParamKind.OptionalString), ("ArticleExportStatus", ObjectParamKind.OptionalBool)),
+            ["InDesign.Application.Open"] = new ObjectMethodTransform(("ShowingWindow", ObjectParamKind.OptionalBool))
+                .WithUnions(("From", ["string", "ComProxy"])),
+            ["InDesign.ExportFile"] = new ObjectMethodTransform(("ShowingOptions", ObjectParamKind.OptionalBool), ("VersionComments", ObjectParamKind.OptionalString), ("ForceSave", ObjectParamKind.OptionalBool))
+                .WithUnions(
+                    ("Format", ["idExportFormat", "string"]),
+                    ("To", ["string", "ComProxy"]),
+                    ("Using", ["PDFExportPreset", "string"])),
+            ["InDesign.Application.ActiveWindow"] = new ObjectMethodTransform().WithReturnUnion("LayoutWindow", "StoryWindow", "ComProxy"),
+            ["InDesign.LayoutWindow.ActiveSpread"] = new ObjectMethodTransform().WithReturnUnion("Spread", "MasterSpread"),
+            ["InDesign.OverriddenMasterPageItem"] = new ObjectMethodTransform().WithReturnUnion("PageItem", "Guide", "Graphic", "Movie", "Sound", "ComProxy"),
+            ["InDesign.Selection"] = new ObjectMethodTransform().WithReturnUnion("object[]", "idNothingEnum", "ComProxy"),
+            ["InDesign.GeometricBounds"] = new ObjectMethodTransform().WithReturnUnion("double[]", "string[]"),
+            ["InDesign.VisibleBounds"] = new ObjectMethodTransform().WithReturnUnion("double[]", "string[]"),
+            ["InDesign.Guide.Location"] = new ObjectMethodTransform().WithReturnUnion("double", "string"),
+            ["InDesign.Document.ZeroPoint"] = new ObjectMethodTransform().WithReturn(ObjectParamKind.DoubleArray),
 
             // ================= INCOPY =================
             ["InCopy.ConvertToTable"] = new(("ColumnSeparator", ObjectParamKind.OptionalString), ("RowSeparator", ObjectParamKind.OptionalString)),
@@ -1281,6 +1637,13 @@ public partial class UiaAdapterWrapper {
             ["InCopy.Document.SaveACopy"] = new(("To", ObjectParamKind.OptionalString)),
             ["InCopy.ColorGroups.Add"] = new(("Name", ObjectParamKind.OptionalString), ("SwatchList", ObjectParamKind.ObjectArray)),
             ["InCopy.NumberingLists.Add"] = new(("ContinueNumbersAcrossStories", ObjectParamKind.OptionalBool), ("ContinueNumbersAcrossDocuments", ObjectParamKind.OptionalBool)),
+            ["InCopy.Application.ActiveWindow"] = new ObjectMethodTransform().WithReturnUnion("LayoutWindow", "StoryWindow", "ComProxy"),
+            ["InCopy.LayoutWindow.ActiveSpread"] = new ObjectMethodTransform().WithReturnUnion("Spread", "MasterSpread"),
+            ["InCopy.OverriddenMasterPageItem"] = new ObjectMethodTransform().WithReturnUnion("PageItem", "Guide", "Graphic", "Movie", "Sound", "ComProxy"),
+            ["InCopy.Selection"] = new ObjectMethodTransform().WithReturnUnion("object[]", "idNothingEnum", "ComProxy"),
+            ["InCopy.GeometricBounds"] = new ObjectMethodTransform().WithReturnUnion("double[]", "string[]"),
+            ["InCopy.VisibleBounds"] = new ObjectMethodTransform().WithReturnUnion("double[]", "string[]"),
+            ["InCopy.Guide.Location"] = new ObjectMethodTransform().WithReturnUnion("double", "string"),
 
             // ================= ACROBAT / AFORMAUTLib / ACROPDFLib / PDFMAKER / DSOFramer =================
             ["Acrobat.CWordDocumentsProxy.Open"] = new(
@@ -1380,8 +1743,8 @@ public partial class UiaAdapterWrapper {
         },
 
         ["MSForms"] = new(StringComparer.OrdinalIgnoreCase) {
-            ["AddItem"] = new(("pvargIndex", ObjectParamKind.OptionalInt)),
-            ["RemoveItem"] = new(("pvargIndex", ObjectParamKind.OptionalInt)),
+            ["AddItem"] = new ObjectMethodTransform(("pvargIndex", ObjectParamKind.OptionalInt))
+                .WithUnions(("pvargItem", ["string", "int", "double"])), ["RemoveItem"] = new(("pvargIndex", ObjectParamKind.OptionalInt)),
             ["Selected"] = new(("pvargIndex", ObjectParamKind.OptionalInt)),
             ["Control.Move"] = new(("Layout", ObjectParamKind.OptionalBool)),
             ["Control.ZOrder"] = new ObjectMethodTransform().WithEnums(("zPosition", "fmZOrder")),
@@ -1390,8 +1753,12 @@ public partial class UiaAdapterWrapper {
             ["Tabs.Add"] = new(("bstrName", ObjectParamKind.OptionalString), ("bstrCaption", ObjectParamKind.OptionalString), ("lIndex", ObjectParamKind.OptionalInt)),
             ["StartDrag"] = new ObjectMethodTransform().WithEnums(("OKEffect", "fmDropEffect")),
             ["Scroll"] = new ObjectMethodTransform().WithEnums(("xAction", "fmScrollAction"), ("yAction", "fmScrollAction")),
-
-        },
+            ["ComboBox.Value"] = new ObjectMethodTransform().WithReturnUnion("string", "int", "double", "bool"),
+            ["ListBox.Value"] = new ObjectMethodTransform().WithReturnUnion("string", "int", "double", "bool"),
+            ["ComboBox.Column"] = new(("pvargColumn", ObjectParamKind.OptionalInt), ("pvargIndex", ObjectParamKind.OptionalInt)),
+            ["ListBox.Column"] = new(("pvargColumn", ObjectParamKind.OptionalInt), ("pvargIndex", ObjectParamKind.OptionalInt)),
+            ["ComboBox.List"] = new(("pvargIndex", ObjectParamKind.OptionalInt), ("pvargColumn", ObjectParamKind.OptionalInt)),
+            ["ListBox.List"] = new(("pvargIndex", ObjectParamKind.OptionalInt), ("pvargColumn", ObjectParamKind.OptionalInt)), },
     };
 
     private static readonly ObjectOverrideRegistry ObjectOverrides = new(ObjectTransformsByApp);
@@ -1476,10 +1843,27 @@ public partial class UiaAdapterWrapper {
             || KnownExternalEnums.Contains(enumType);
     }
 
+    private bool TryGetObjectReturnUnionSpec(string? typeLibName, string typeName, string memberName,
+         out string unionDeclType, out List<string> resolvedCases) {
+        unionDeclType = "object";
+        resolvedCases = new List<string>();
+        return TryGetObjectTransform(typeLibName, typeName, memberName, out var transform) &&
+               transform.ReturnKind == ObjectParamKind.Union &&
+               TryBuildUnionSpec(transform.ReturnUnionTypes, out unionDeclType, out resolvedCases);
+    }
+
     private bool TryGetObjectReturnTypeOverride(string? typeLibName, string typeName, string methodName, out string returnType) {
         returnType = null!;
         if (!TryGetObjectTransform(typeLibName, typeName, methodName, out var transform) || transform.ReturnKind is null)
             return false;
+
+        if (transform.ReturnKind == ObjectParamKind.Union) {
+            if (TryBuildUnionSpec(transform.ReturnUnionTypes, out string unionDeclType, out _)) {
+                returnType = unionDeclType;
+                return true;
+            }
+            return false;
+        }
 
         string? customType = string.IsNullOrWhiteSpace(transform.ReturnType)
             ? null
@@ -1495,6 +1879,8 @@ public partial class UiaAdapterWrapper {
             ObjectParamKind.OptionalString => "string",
             ObjectParamKind.OptionalBool => "bool",
             ObjectParamKind.OptionalInt => "int",
+            ObjectParamKind.DoubleMatrix => "double[,]",
+            ObjectParamKind.FloatMatrix => "float[,]",
             ObjectParamKind.OptionalEnum when customType is not null && IsKnownEnumType(customType) => customType,
             ObjectParamKind.Wrapper when customType is not null => customType,
             ObjectParamKind.WrapperArray when customType is not null => $"{customType}[]",
@@ -1511,7 +1897,116 @@ public partial class UiaAdapterWrapper {
             transform.Params is not null &&
             transform.Params.TryGetValue(paramName, out spec!);
     }
+    private bool TryResolveUnionCaseType(string rawCaseType, out string resolvedType) {
+        resolvedType = string.Empty;
+        if (string.IsNullOrWhiteSpace(rawCaseType))
+            return false;
+
+        string trimmed = rawCaseType.Trim().TrimEnd('?');
+        string suffix = string.Empty;
+        if (trimmed.EndsWith("[]", StringComparison.Ordinal)) {
+            suffix = "[]";
+            trimmed = trimmed[..^2].Trim();
+        }
+        else if (trimmed.EndsWith("[,]", StringComparison.Ordinal)) {
+            suffix = "[,]";
+            trimmed = trimmed[..^3].Trim();
+        }
+
+        string? resolvedBase = ResolveUnionBaseType(trimmed);
+        if (resolvedBase is null)
+            return false;
+
+        resolvedType = resolvedBase + suffix;
+        return true;
+    }
+
+    private string? ResolveUnionBaseType(string baseType) {
+        switch (baseType) {
+            case "bool" or "byte" or "sbyte" or "short" or "ushort" or
+                 "int" or "uint" or "long" or "ulong" or "float" or
+                 "double" or "decimal" or "string" or "char" or "object":
+                return baseType;
+            case "DateTime" or "System.DateTime" or "global::System.DateTime":
+                return "global::System.DateTime";
+            case "Guid" or "System.Guid" or "global::System.Guid":
+                return "global::System.Guid";
+            case "ComProxy":
+                return $"global::{RootNamespace}.ComProxy";
+        }
+
+        if (baseType.StartsWith("global::", StringComparison.Ordinal))
+            return baseType;
+
+        string canonical = GetCanonicalTypeName(baseType);
+        if (KnownInterfaces.Contains(canonical) || KnownInterfaces.Contains(baseType) ||
+            KnownEnums.Contains(canonical) || KnownEnums.Contains(baseType)) {
+            return $"global::{AdapterClassName}.{Sanitize(canonical)}";
+        }
+
+        if (KnownExternalInterfaceQualifiedNames.TryGetValue(baseType, out string? extIface) ||
+            KnownExternalInterfaceQualifiedNames.TryGetValue(canonical, out extIface)) {
+            return extIface;
+        }
+
+        if (KnownExternalEnumQualifiedNames.TryGetValue(baseType, out string? extEnum) ||
+            KnownExternalEnumQualifiedNames.TryGetValue(canonical, out extEnum)) {
+            return extEnum;
+        }
+
+        string noGlobal = canonical.StartsWith("global::", StringComparison.Ordinal) ? canonical[8..] : canonical;
+        if (noGlobal.Contains('.') &&
+            (KnownExternalInterfaces.Contains(noGlobal) || KnownExternalEnums.Contains(noGlobal))) {
+            return $"global::{noGlobal}";
+        }
+
+        if ((baseType.StartsWith("ComProxies<", StringComparison.Ordinal) || baseType.StartsWith("Objects<", StringComparison.Ordinal))
+               && baseType.EndsWith(">", StringComparison.Ordinal)) {
+            int open = baseType.IndexOf('<');
+            string innerRaw = baseType[(open + 1)..^1].Trim();
+            string? resolvedInner = ResolveUnionBaseType(innerRaw);
+            return resolvedInner is not null ? $"global::{RootNamespace}.ComProxies<{resolvedInner}>" : null;
+        }
+
+        if (noGlobal.Contains('.')) {
+            string rooted = $"{RootNamespace}.{noGlobal}";
+            if (KnownExternalInterfaces.Contains(rooted) || KnownExternalEnums.Contains(rooted))
+                return $"global::{rooted}";
+        }
+        return null;
+    }
+
+    private bool TryBuildUnionSpec(ObjectParamSpec spec, out string unionDeclType, out List<string> resolvedCases) {
+        unionDeclType = "object";
+        resolvedCases = new List<string>();
+        return spec.Kind == ObjectParamKind.Union &&
+        TryBuildUnionSpec(spec.UnionTypes, out unionDeclType, out resolvedCases);
+    }
+
+    private bool TryBuildUnionSpec(IReadOnlyList<string>? unionTypes, out string unionDeclType, out List<string> resolvedCases) {
+        unionDeclType = "object";
+        resolvedCases = new List<string>();
+        if (unionTypes is null)
+            return false;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string rawCase in unionTypes) {
+            if (TryResolveUnionCaseType(rawCase, out string resolved) && seen.Add(resolved))
+                resolvedCases.Add(resolved);
+        }
+
+        if (resolvedCases.Count < 2 || resolvedCases.Count > 9)
+            return false;
+
+        unionDeclType = $"global::{RootNamespace}.ComUnion<{string.Join(", ", resolvedCases)}>";
+        return true;
+    }
+
     private string GetObjectOverrideDeclType(ObjectParamSpec spec, bool isByRef) {
+        if (spec.Kind == ObjectParamKind.Union) {
+            return TryBuildUnionSpec(spec, out string unionDeclType, out _)
+                ? unionDeclType
+                : "object";
+        }
         if (spec.Kind == ObjectParamKind.OptionalEnum) {
             if (spec.TypeName is not null && (KnownEnums.Contains(spec.TypeName) || KnownExternalEnums.Contains(spec.TypeName))) {
                 string qualified = QualifyType(spec.TypeName);
@@ -1558,6 +2053,11 @@ public partial class UiaAdapterWrapper {
     }
 
     private string BuildObjectOverridePassExpr(string pName, ObjectParamSpec spec) {
+        if (spec.Kind == ObjectParamKind.Union) {
+            return TryBuildUnionSpec(spec, out _, out _)
+                ? $"global::{RootNamespace}.ComProxy.UnwrapUnion({pName})"
+                : pName;
+        }
         if (spec.Kind == ObjectParamKind.OptionalEnum) {
             return spec.TypeName is not null && (KnownEnums.Contains(spec.TypeName) || KnownExternalEnums.Contains(spec.TypeName))
                 ? $"({pName}.HasValue ? (object){pName}.Value : global::System.Type.Missing)"
@@ -1584,6 +2084,18 @@ public partial class UiaAdapterWrapper {
     }
 
     private string BuildObjectOverrideAssignBack(string pName, ObjectParamSpec spec, string argsLocal, int index, string fnComName) {
+        if (spec.Kind == ObjectParamKind.Union) {
+            if (!TryBuildUnionSpec(spec, out string unionDeclType, out List<string> cases))
+                return $"{pName} = UnwrapOutDynamic({argsLocal}[{index}]);";
+
+            var arms = new List<string>(cases.Count + 1);
+            for (int c = 0; c < cases.Count; c++) {
+                string caseType = cases[c];
+                arms.Add($"{caseType} __u{c} => ({unionDeclType})__u{c}");
+            }
+            arms.Add("_ => default");
+            return $"{pName} = UnwrapOutDynamic({argsLocal}[{index}]) switch {{ {string.Join(", ", arms)} }};";
+        }
         if (spec.Kind == ObjectParamKind.OptionalEnum) {
             return spec.TypeName is not null && (KnownEnums.Contains(spec.TypeName) || KnownExternalEnums.Contains(spec.TypeName))
                 ? $"{pName} = UnwrapOutValue<{QualifyType(spec.TypeName)}>({argsLocal}[{index}], \"{fnComName}\");"

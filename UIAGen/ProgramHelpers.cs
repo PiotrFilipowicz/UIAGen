@@ -479,6 +479,10 @@ internal static class ProgramHelpers {
         StringBuilder baseObjects = UiaAdapterWrapper.BuildSharedBaseObjects(rootNamespace);
         projectWriter.WriteGeneratedSource(baseObjects, fullOutputFolder, rootNamespace, "BaseObjects.cs");
 
+        Console.WriteLine($"Generating com unions: {rootNamespace} -> Generated.UIA.{rootNamespace}.ComUnions.cs");
+        StringBuilder comUnions = UiaAdapterWrapper.BuildSharedComUnions(rootNamespace);
+        projectWriter.WriteGeneratedSource(comUnions, fullOutputFolder, rootNamespace, "ComUnions.cs");
+
         Console.WriteLine($"Generating type mappings: {rootNamespace} -> Generated.UIA.{rootNamespace}.TypeMappings.cs");
         StringBuilder typeMappings = UiaAdapterWrapper.BuildSharedTypeMappings(rootNamespace, builtWrappers);
         projectWriter.WriteGeneratedSource(typeMappings, fullOutputFolder, rootNamespace, "TypeMappings.cs");

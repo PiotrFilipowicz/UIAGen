@@ -48,7 +48,7 @@ Windows runs on COM — from Microsoft Office, Adobe Creative Cloud, and Autodes
 * **Works on `.NET Framework 4.8` Too:** Generated adapter projects multi-target `net8.0;netstandard2.0`, and the test suite passes under `net48` as well—making UIA a drop-in, PIA-free upgrade path even if you cannot migrate off .NET Framework 4.8 yet.
 * **Zero PIA & Zero `dynamic`:** Ship your application without hunting for version-specific Primary Interop Assemblies or sacrificing performance and type safety to `dynamic`.
 * **Proven Compilation Across 500+ COM Servers:** Tested at scale against more than 500 registered Windows system COM libraries, as well as massive, real-world object models like Microsoft Office, Adobe InDesign, and Autodesk AutoCAD.
-* **Smart Static Typing:** Infers strongly typed collection elements (`Stories` → `Story`), provides runtime polymorphic casting (`As<T>()`), and cleanly separates missing COM objects from failed `HRESULT`s.
+* **Smart Static Typing:** Infers strongly typed collection elements (`Stories` → `Story`), maps polymorphic `VARIANT` parameters and return values to `ComUnion<T1, …>` types, provides runtime polymorphic casting (`As<T>()`), and cleanly separates missing COM objects from failed `HRESULT`s.
 * **Deterministic Memory Control:** Built-in reference lifecycle tracking (`Tracker` / `Dispose`) ensures COM servers actually close when your code finishes—no lingering zombie processes in Task Manager.
 
 ---
@@ -121,7 +121,7 @@ To survive this in PIA, you must abandon readable C# and hoist **every single pr
 ```csharp
 // ✅ UIA (.NET 8–11 / Native AOT): Full Visual Studio IntelliSense, static types, Native AOT,
 //    VBA-grade chaining, and deterministic LIFO cleanup — zero zombies.
-using var app = Adapter.Office.Access.Application.Create("Access.Application");
+using var app = new Adapter.Office.Access.Application();
 app.Visible = false;
 app.OpenCurrentDatabase(_dbPath);
 var db = app.CurrentDb();
@@ -150,17 +150,21 @@ Even without checkpoints, `app.Quit()` clears the LIFO `Tracker` so `MSACCESS.EX
 
 ---
 
-## Ending COM `VARIANT` Guesswork: Domain-Typed Arguments & Safe Marshaling
+## Ending COM `VARIANT` Guesswork: Domain-Typed Arguments, Return Unions & Safe Marshaling
 
 Legacy Type Libraries (`.tlb`) were designed in the 1990s for dynamic scripting languages (VBA, VBScript, Visual LISP). Because COM Automation only allows `[optional]` parameters without a constant default value to be omitted via `VARIANT` (`VT_ERROR` / `DISP_E_PARAMNOTFOUND`), massive APIs like AutoCAD erase thousands of strongly typed parameters—points, matrices, filter arrays, and entity lists—into generic `VARIANT` envelopes.
 
 As a result, legacy `tlbimp.exe` PIAs force C# developers to read 25-year-old `.chm` docs just to guess whether `object Point1`, `object FilterType`, or `out object MinPoint` expects `double[]`, `short[]`, `double[,]`, `object[]`, or `Type.Missing`. Worse still, passing `null` (`= default`) in C# marshals as `VT_EMPTY` rather than `DISP_E_PARAMNOTFOUND`, triggering cryptic `E_INVALIDARG` (`0x80070057`) failures at runtime.
 
-**Where type information is available, UIAGen adds strongly typed mappings for selected methods at code-generation time:**
+**Where type information is available, UIAGen adds strongly typed mappings for selected methods and properties at code-generation time:**
 
 * **Idiomatic Collections In, Concrete Arrays Out (for Mapped Methods):** For selected methods in supported object models (such as Microsoft Office, AutoCAD, Adobe, and MSForms), built-in argument overrides map opaque `object` / `VARIANT` parameters to concrete C# contracts—accepting `ICollection<double>`, `ICollection<short>`, `IReadOnlyCollection<object>`, `double[,]`, `bool?`, `string`, or enums on input, and returning concrete `double[]`, `short[]`, `string[]`, or `object[]` arrays where specified. Methods without explicit overrides retain `object` signatures.
 * **Per-Server `SAFEARRAY` Precision:** Different COM servers expect different native array layouts—for example, PowerPoint expects `SAFEARRAY(BSTR)` for `string[]`, whereas AutoCAD's `SelectionSet.Select` strictly rejects `SAFEARRAY(BSTR)` in `FilterData` unless packaged as `SAFEARRAY(VT_VARIANT)`. UIA encodes these known per-application marshaling rules into the generated adapter, so callers pass standard C# collections for mapped methods without memorizing COM quirks.
 * **True Optionality (`null` vs. Empty Array):** Omitted optional parameters (`null`, `Nullable<T>`, or `Missing<T>`) are automatically translated to `DISP_E_PARAMNOTFOUND` (`Type.Missing`), while explicit `Array.Empty<T>()` values still marshal as real empty `SAFEARRAY`s.
+* **Polymorphic `ComUnion<T1, …>` Arguments & Return Values (`[Union]` Pattern):** COM `VARIANT` / `IDispatch*` members that accept or return a known closed set of distinct types are mapped via `.WithUnions(...)` and `.WithReturnUnion(...)` in `Wrapper.WrapperOverrides.cs` to `ComUnion<T1, T2>`…`ComUnion<T1, …, T9>` value types decorated with `[System.Runtime.CompilerServices.Union]` and `IUnion`.
+  * **Arguments:** Callers get compile-time type safety and implicit conversions across `.NET 8–11` and `.NET Standard 2.0` (`net48`), while `ComProxy.UnwrapUnion` handles optional (`default` → `Type.Missing`) and `ref`/`out` marshaling.
+  * **Return values:** Polymorphic properties, methods, and indexers return `ComUnion<T1, …>` via `GetUnion` / `InvokeUnion` / `InvokeUnionByRef` and `ComProxy.UnwrapOutUnion`—using generated, reflection-free, Native AOT-compatible static converters for exact runtime types, enums, 1D arrays, 2D matrices (`object[,]`), numeric coercions, and COM wrappers (returning `default` when COM returns `null` or missing, and throwing `InvalidCastException` on unexpected runtime types).
+  * **Pattern matching:** On `.NET 8–10` and `.NET Standard 2.0` (`net48`), inspect `.Value` with standard C# `switch` / `is` expressions; on `.NET 11`, `[Union]` enables first-class C# 15 union pattern matching directly on the union value.
 
 ```csharp
 // ❌ PIA: "object" everywhere, manual Type.Missing, trial-and-error array types, and blind out casts
@@ -179,6 +183,58 @@ selectionSet.Select(
     FilterData: new[] { "CIRCLE" });
 entity.GetBoundingBox(out double[] minPt, out double[] maxPt);
 ```
+
+For polymorphic `VARIANT` parameters mapped with `ComUnion<...>`, callers can pass any supported type directly without losing compile-time checks:
+
+```csharp
+// PowerPoint / Excel / Word: Shapes.Range(ComUnion<int, string, int[], string[]> Index)
+slide.Shapes.Range(1);
+slide.Shapes.Range("Title 1");
+slide.Shapes.Range(new[] { 1, 3 });
+slide.Shapes.Range(new[] { "Title 1", "Subtitle 2" });
+
+// Excel: Sheets.Add(Before: ComUnion<Worksheet, Chart>, Type: ComUnion<XlSheetType, int>, ...)
+workbook.Sheets.Add(After: workbook.ActiveSheet, Type: XlSheetType.xlWorksheet);
+
+// Outlook: Attachments.Add(ComUnion<string, ComProxy> Source, ...)
+mail.Attachments.Add(@"C:\report.pdf");
+```
+
+For polymorphic return values mapped with `.WithReturnUnion(...)`, callers get an explicit contract of every expected COM return type instead of an opaque `object`:
+
+```csharp
+// Excel: Range.Value -> ComUnion<string, double, bool, DateTime, decimal, int, object[,]>
+switch (worksheet.Range("A1:B2").Value.Value)
+{
+    case object[,] grid:
+        // Multi-cell range matrix
+        break;
+    case double number:
+        // Single numeric cell
+        break;
+    case string text:
+        // Single text cell
+        break;
+}
+
+// Excel: Application.GetOpenFilename(...) -> ComUnion<string, string[], bool>
+var selected = excelApp.GetOpenFilename();
+if (selected.Value is string path)
+    workbook = excelApp.Workbooks.Open(path);
+
+// Excel: ActiveSheet -> ComUnion<Worksheet, Chart, ComProxy>
+if (workbook.ActiveSheet.Value is Worksheet ws)
+    ws.Name = "Summary";
+
+// AutoCAD: GetVariable(...) -> ComUnion<short, int, double, string, double[]>
+if (acadDoc.GetVariable("VIEWCTR").Value is double[] center)
+    Console.WriteLine($"Center: {center[0]}, {center[1]}");
+
+// Photoshop: Document.ActiveLayer -> ComUnion<ArtLayer, LayerSet>
+if (psDoc.ActiveLayer.Value is ArtLayer artLayer)
+    artLayer.Opacity = 80;
+```
+
 
 ## Performance Benchmarks: Out-of-Process UIA vs. Early-Bound PIA
 
@@ -232,7 +288,7 @@ uiagen -mso ./MSOfficeUIA MSOfficeAdapter -compile
 // 3. Automate with full IntelliSense, debugger application tree full view, and Native AOT support
 using MSOfficeAdapter.Word;
 
-using var app = Application.Create("Word.Application");
+using var app = new Application();
 using var doc = app.Documents.Add();
 doc.Content.Paragraphs.Add().Range.Text = "Hello from Native AOT!";
 Bookmarks bookmarks = doc.Bookmarks;
@@ -253,8 +309,9 @@ QuickWatch Window in PIA
 
 ![QuickWatch Window in PIA](https://raw.githubusercontent.com/PiotrFilipowicz/UIAGen/main/Assets/QuickWatchPIA.png)
 
-Size of Adobe UIA Adapter of 41 libraries is 4.73 MB
-Size of AutoCAD UIA Adapter of 22 libraries is 2.26 MB
+Size of Adobe UIA Adapter of 44 libraries is 7.69 MB
+Size of AutoCAD UIA Adapter of 22 libraries is 2.61 MB
+Size of Office UIA Adapter of 13 libraries is 6.60 MB
 
 Tests and benchmarks are presented in the project [UIATests](https://github.com/PiotrFilipowicz/UIATests)
 

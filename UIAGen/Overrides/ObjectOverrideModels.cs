@@ -32,15 +32,17 @@ internal enum ObjectParamKind {
     Wrapper,
     WrapperArray,
     ComProxies,
-    Objects
+    Objects,
+    Union
 }
 
-internal sealed record ObjectParamSpec(ObjectParamKind Kind, string? TypeName = null);
+internal sealed record ObjectParamSpec(ObjectParamKind Kind, string? TypeName = null, IReadOnlyList<string>? UnionTypes = null);
 
 internal sealed record ObjectMethodTransform(
     ObjectParamKind? ReturnKind = null,
     Dictionary<string, ObjectParamSpec>? Params = null,
-    string? ReturnType = null) {
+    string? ReturnType = null,
+    IReadOnlyList<string>? ReturnUnionTypes = null) {
     internal ObjectMethodTransform(params (string Param, ObjectParamKind Kind)[] parameters)
         : this((ObjectParamKind?)null, ToDictionary(parameters)) { }
 
@@ -79,7 +81,16 @@ internal sealed record ObjectMethodTransform(
 
     internal ObjectMethodTransform WithReturnObjects(string itemType) =>
         this with { ReturnKind = ObjectParamKind.Objects, ReturnType = itemType };
-
+    
+    internal ObjectMethodTransform WithReturnUnion(params string[] caseTypes) =>
+        this with { ReturnKind = ObjectParamKind.Union, ReturnType = null, ReturnUnionTypes = caseTypes }; 
+    
+    internal ObjectMethodTransform WithUnions(params (string Param, string[] CaseTypes)[] unions) {
+        var result = CopyParameters();
+        foreach (var (parameter, caseTypes) in unions)
+            result[parameter] = new ObjectParamSpec(ObjectParamKind.Union, UnionTypes: caseTypes);
+        return this with { Params = result };
+    }
     private Dictionary<string, ObjectParamSpec> CopyParameters() => Params is null
         ? new Dictionary<string, ObjectParamSpec>(StringComparer.OrdinalIgnoreCase)
         : new Dictionary<string, ObjectParamSpec>(Params, StringComparer.OrdinalIgnoreCase);

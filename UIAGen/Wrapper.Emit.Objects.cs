@@ -37,6 +37,12 @@ public partial class UiaAdapterWrapper {
         return sb;
     }
 
+    internal static StringBuilder BuildSharedComUnions(string rootNamespace) {
+        StringBuilder sb = CreateSectionBuilder("Com unions", rootNamespace, rootNamespace);
+        sb.AppendLine(CreateComUnionsSource());
+        return sb;
+    }
+
     internal static StringBuilder BuildSharedTypeMappings(string rootNamespace, IReadOnlyList<UiaAdapterWrapper> wrappers) {
         StringBuilder sb = CreateSectionBuilder("Type mappings", rootNamespace, rootNamespace);
         sb.AppendLine(CreateTypeMappingsSource(wrappers));
@@ -51,6 +57,8 @@ public partial class UiaAdapterWrapper {
     }
 
     private static string CreateBaseObjectsSource() => ReadTemplate("BaseObjects.cs");
+
+    private static string CreateComUnionsSource() => ReadTemplate("ComUnions.cs");
 
     private static string CreateTypeMappingsSource(IReadOnlyList<UiaAdapterWrapper> wrappers) {
         var enumConversions = new StringBuilder();
